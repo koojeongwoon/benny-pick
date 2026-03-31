@@ -35,6 +35,10 @@ const isCompleted = ref(false);
 const quickReplies = ref<string[]>([]);
 const chatContainer = ref<HTMLElement | null>(null);
 const currentProfile = ref<UserProfile>({});
+const selectedInterests = ref<string[]>([]);
+const currentStep = ref<string>('greeting');
+
+const api = useApi();
 
 // 토큰 확인 및 초기 메시지 로드
 onMounted(async () => {
@@ -60,19 +64,13 @@ const sendMessage = async (message: string) => {
   quickReplies.value = [];
 
   try {
-    const token = localStorage.getItem('access_token');
-    const response = await $fetch<OnboardingResponse>('/api/onboarding/conversation', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-      body: {
-        message,
-        session_id: sessionId.value,
-      },
+    const response = await api.post<OnboardingResponse>('/api/onboarding/conversation', {
+      message,
+      session_id: sessionId.value,
     });
 
     sessionId.value = response.session_id;
+    currentStep.value = response.step;
     isCompleted.value = response.is_completed;
     quickReplies.value = response.quick_replies || [];
     currentProfile.value = response.profile;
@@ -86,13 +84,6 @@ const sendMessage = async (message: string) => {
   } catch (error: any) {
     console.error('Onboarding error:', error);
 
-    // 인증 오류 시 로그인 페이지로
-    if (error.statusCode === 401) {
-      localStorage.removeItem('access_token');
-      router.push('/login');
-      return;
-    }
-
     messages.value.push({
       role: 'assistant',
       content: '죄송해요, 오류가 발생했어요. 잠시 후 다시 시도해주세요.',
@@ -104,7 +95,23 @@ const sendMessage = async (message: string) => {
 
 // 빠른 응답 선택
 const selectQuickReply = (reply: string) => {
-  sendMessage(reply);
+  if (currentStep.value === 'collect_interests') {
+    const index = selectedInterests.value.indexOf(reply);
+    if (index > -1) {
+      selectedInterests.value.splice(index, 1);
+    } else {
+      selectedInterests.value.push(reply);
+    }
+  } else {
+    sendMessage(reply);
+  }
+};
+
+const confirmInterests = () => {
+  if (selectedInterests.value.length > 0) {
+    sendMessage(selectedInterests.value.join(', '));
+    selectedInterests.value = [];
+  }
 };
 
 // 스크롤 하단으로
@@ -126,19 +133,12 @@ const completeOnboarding = async () => {
   if (!sessionId.value) return;
 
   try {
-    const token = localStorage.getItem('access_token');
-    const response = await $fetch<CompleteResponse>('/api/onboarding/complete', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-      body: {
-        session_id: sessionId.value,
-        profile: {
-          region: currentProfile.value.region,
-          life_cycle: currentProfile.value.life_cycle,
-          interests: currentProfile.value.interests,
-        },
+    const response = await api.post<CompleteResponse>('/api/onboarding/complete', {
+      session_id: sessionId.value,
+      profile: {
+        region: currentProfile.value.region,
+        life_cycle: currentProfile.value.life_cycle,
+        interests: currentProfile.value.interests,
       },
     });
 
@@ -163,30 +163,17 @@ const goToChat = async () => {
 // 건너뛰기 처리
 const skipOnboarding = async () => {
   try {
-    const token = localStorage.getItem('access_token');
-
     // 세션이 있으면 삭제
     if (sessionId.value) {
-      await $fetch(`/api/onboarding/conversation/${sessionId.value}`, {
-        method: 'DELETE',
-        headers: {
-          Authorization: `Bearer ${token}`,
-        },
-      }).catch(() => {
+      await api.delete(`/api/onboarding/conversation/${sessionId.value}`).catch(() => {
         // 세션 삭제 실패해도 계속 진행
       });
     }
 
     // 빈 프로필로 완료 처리
-    const response = await $fetch<CompleteResponse>('/api/onboarding/complete', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-      },
-      body: {
-        session_id: sessionId.value || '',
-        profile: {},
-      },
+    const response = await api.post<CompleteResponse>('/api/onboarding/complete', {
+      session_id: sessionId.value || '',
+      profile: {},
     });
 
     // localStorage의 user 정보 업데이트
@@ -278,9 +265,25 @@ const skipOnboarding = async () => {
             v-for="reply in quickReplies"
             :key="reply"
             @click="selectQuickReply(reply)"
-            class="px-4 py-2 text-sm font-medium transition-colors border rounded-full text-primary border-primary/30 bg-primary/5 hover:bg-primary/10"
+            :class="[
+              'px-4 py-2 text-sm font-medium transition-colors border rounded-full',
+              currentStep.value === 'collect_interests' && selectedInterests.includes(reply)
+                ? 'bg-primary text-white border-primary shadow-sm'
+                : 'text-primary border-primary/30 bg-primary/5 hover:bg-primary/10'
+            ]"
           >
             {{ reply }}
+            <span v-if="currentStep.value === 'collect_interests' && selectedInterests.includes(reply)" class="ml-1 material-symbols-outlined text-xs">check</span>
+          </button>
+          
+          <button
+            v-if="currentStep.value === 'collect_interests'"
+            @click="confirmInterests"
+            :disabled="selectedInterests.length === 0"
+            class="px-6 py-2 ml-auto text-sm font-bold text-white transition-all bg-gray-900 rounded-full hover:bg-black disabled:opacity-30 disabled:cursor-not-allowed flex items-center gap-1"
+          >
+            확인
+            <span class="material-symbols-outlined text-sm">arrow_forward</span>
           </button>
         </div>
       </div>

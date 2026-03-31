@@ -33,14 +33,8 @@ interface UserProfile {
 }
 
 const router = useRouter();
-const messages = ref<Message[]>([
-  {
-    id: '1',
-    role: 'assistant',
-    text: '안녕하세요! Benny Pick입니다.\n어떤 도움이 필요하신가요?',
-  }
-]);
 const userInput = ref('');
+const messages = ref<Message[]>([]);
 const isTyping = ref(false);
 const quickReplies = ref(['나에게 맞는 지원금 찾기', '청년 월세 지원', '실업 급여']);
 
@@ -49,16 +43,27 @@ const sessionId = ref<string | null>(null);
 const userProfile = ref<UserProfile>({});
 
 const route = useRoute();
+const api = useApi();
 
 onMounted(async () => {
+  // 1. 개인화된 인사말 가져오기
+  try {
+    const response = await api.get<{ greeting: string }>('/api/chat/greeting');
+    messages.value.push({
+      id: 'greeting',
+      role: 'assistant',
+      text: response.greeting,
+    });
+  } catch (error) {
+    messages.value.push({
+      id: 'greeting',
+      role: 'assistant',
+      text: '안녕하세요! 무엇을 도와드릴까요?',
+    });
+  }
+
   const policyId = route.query.policy_id as string;
   if (policyId) {
-    // 정책 ID가 있으면 바로 해당 정책에 대해 상담 요청
-    // 사용자 입장에서 자연스럽게 보이도록 메시지 추가 없이 바로 호출하거나,
-    // 또는 "이 정책에 대해 알려줘" 같은 메시지를 자동으로 보낼 수 있음.
-    // 여기서는 API 스펙에 따라 백엔드에 알려주는 방식이 이상적이나,
-    // 현재 sendMessage 구현상 텍스트가 필요함.
-    // 사용자 경험을 위해:
     await sendMessage(`이 정책에 대해 자세히 알려줘: ${policyId}`);
   }
 });
@@ -103,8 +108,10 @@ const sendMessage = async (text: string) => {
       requestBody.session_id = sessionId.value;
     }
 
-    const token = localStorage.getItem('access_token');
-    const response = await fetch('/api/chat/conversation/stream', {
+    const api = useApi();
+    let token = localStorage.getItem('access_token');
+    
+    let response = await fetch('/api/chat/conversation/stream', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -112,6 +119,24 @@ const sendMessage = async (text: string) => {
       },
       body: JSON.stringify(requestBody),
     });
+
+    // 토큰 만료 시 1회 재시도
+    if (response.status === 401) {
+      try {
+        token = await api.refreshToken();
+        response = await fetch('/api/chat/conversation/stream', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(token && { Authorization: `Bearer ${token}` }),
+          },
+          body: JSON.stringify(requestBody),
+        });
+      } catch (refreshError) {
+        // 리프레시 실패 시 에러 처리 (useApi에서 리다이렉트함)
+        throw refreshError;
+      }
+    }
 
     if (!response.ok) {
       throw new Error('API Error');
@@ -204,8 +229,8 @@ const sendMessage = async (text: string) => {
               // 스트리밍 완료
               break;
             }
-          } catch {
-            // JSON 파싱 실패 시 무시
+          } catch (parseError) {
+            console.debug('Failed to parse SSE data, might be non-JSON line:', parseError);
           }
         }
       }

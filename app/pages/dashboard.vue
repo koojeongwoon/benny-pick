@@ -21,35 +21,46 @@ interface PersonalizedFeed {
   recommendations: PolicyRecommendation[];
 }
 
+interface WelfareRecommendations {
+  regional: any[];
+  national: any[];
+}
+
 const router = useRouter();
 const config = useRuntimeConfig();
 
 // State
 const summary = ref<DashboardSummary | null>(null);
-const feed = ref<PersonalizedFeed | null>(null);
+const regionalFeed = ref<PolicyRecommendation[]>([]);
+const nationalFeed = ref<PolicyRecommendation[]>([]);
 const isLoading = ref(true);
 const error = ref<string | null>(null);
+
+const api = useApi();
 
 // Fetch Data
 const fetchDashboardData = async () => {
   try {
     isLoading.value = true;
-    const token = localStorage.getItem('access_token');
     
-    if (!token) {
-      router.push('/login');
-      return;
-    }
-
-    const headers = { Authorization: `Bearer ${token}` };
-
-    const [summaryData, feedData] = await Promise.all([
-      $fetch<DashboardSummary>('/api/dashboard/summary', { headers }),
-      $fetch<PersonalizedFeed>('/api/dashboard/personalized', { headers })
+    const [summaryData, feedData, recommendationsData] = await Promise.all([
+      api.get<DashboardSummary>('/api/dashboard/summary'),
+      api.get<PersonalizedFeed>('/api/dashboard/personalized'),
+      api.get<WelfareRecommendations>('/api/welfare/recommendations?limit=5')
     ]);
 
     summary.value = summaryData;
-    feed.value = feedData;
+    regionalFeed.value = feedData.recommendations || [];
+    
+    // Map national recommendations to PolicyRecommendation format
+    nationalFeed.value = (recommendationsData.national || []).map(p => ({
+      id: p.policy_id,
+      title: p.title,
+      category: '공통',
+      region: '전국',
+      match_score: 1.0, 
+      deadline: '상시'
+    }));
   } catch (err) {
     console.error('Failed to fetch dashboard data', err);
     error.value = '데이터를 불러오는데 실패했습니다.';
@@ -64,16 +75,6 @@ onMounted(() => {
 
 // Actions
 const goToChatWithPolicy = (policyId: string) => {
-  // Contextual Pivot: Navigate to chat with pre-loaded policy context
-  // We can pass this via query param or store, but API spec says POST to /chat/conversation
-  // However, for frontend navigation, we might need to initiate the chat page and then let it handle the context.
-  // Or we can simple push to chat and pass a query param that Chat page handles.
-  
-  // Let's us query param for simplicity and update Chat page to handle it if needed, 
-  // OR just assume the user wants to talk about it and we send the POST request in the background?
-  // The spec says: "When a user clicks a policy... frontend should navigate to Chat and use payload..."
-  // This implies the Chat page logic should handle this. 
-  // Let's pass it as a query param `policy_id` to `/chat`.
   router.push({ path: '/chat', query: { policy_id: policyId } });
 };
 
@@ -164,16 +165,16 @@ const goToResults = () => {
             </div>
         </section>
 
-        <!-- Personalized Feed -->
-        <section v-if="feed && feed.recommendations.length > 0">
+        <!-- Regional Feed -->
+        <section v-if="regionalFeed.length > 0">
             <div class="flex items-center justify-between mb-4">
-                <h2 class="text-lg font-bold text-gray-900">맞춤 추천 정책 <span class="ml-1 text-primary">{{ feed.total_count }}</span></h2>
-                <button class="text-sm text-gray-500 hover:text-gray-800">전체보기</button>
+                <h2 class="text-lg font-bold text-gray-900">우리 지역 맞춤 정책 <span class="ml-1 text-primary">{{ regionalFeed.length }}</span></h2>
+                <button @click="goToResults" class="text-sm text-gray-500 hover:text-gray-800">전체보기</button>
             </div>
 
             <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                 <div 
-                    v-for="policy in feed.recommendations" 
+                    v-for="policy in regionalFeed" 
                     :key="policy.id"
                     @click="goToChatWithPolicy(policy.id)"
                     class="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm hover:shadow-md transition-all cursor-pointer group"
@@ -204,9 +205,49 @@ const goToResults = () => {
                 </div>
             </div>
         </section>
+
+        <!-- National Feed -->
+        <section v-if="nationalFeed.length > 0">
+            <div class="flex items-center justify-between mb-4 mt-8">
+                <h2 class="text-lg font-bold text-gray-900">전국 공통 정책 <span class="ml-1 text-primary">{{ nationalFeed.length }}</span></h2>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                <div 
+                    v-for="policy in nationalFeed" 
+                    :key="policy.id"
+                    @click="goToChatWithPolicy(policy.id)"
+                    class="bg-white p-5 rounded-2xl border border-gray-100 shadow-sm hover:shadow-md transition-all cursor-pointer group"
+                >
+                    <div class="flex justify-between items-start mb-3">
+                        <span class="px-2 py-1 text-[10px] font-bold text-purple-600 bg-purple-50 rounded-md">
+                            {{ policy.category }}
+                        </span>
+                        <span class="text-xs font-medium text-green-600 bg-green-50 px-2 py-1 rounded-full">
+                            {{ Math.round(policy.match_score * 100) }}% 일치
+                        </span>
+                    </div>
+                    <h3 class="text-base font-bold text-gray-900 mb-1 group-hover:text-primary transition-colors line-clamp-2">{{ policy.title }}</h3>
+                    <p class="text-sm text-gray-500 mb-4">전국</p>
+                    
+                    <div class="flex items-center justify-between pt-3 border-t border-gray-50">
+                        <span v-if="policy.deadline" class="text-xs text-gray-400 flex items-center">
+                            <span class="material-symbols-outlined text-[14px] mr-1">calendar_today</span>
+                            ~{{ policy.deadline }}
+                        </span>
+                        <span v-else class="text-xs text-gray-400">상시 접수</span>
+
+                        <span class="text-xs font-bold text-primary flex items-center">
+                            상담하기
+                            <span class="material-symbols-outlined text-[16px] ml-0.5 arrow-icon transition-transform group-hover:translate-x-1">arrow_forward</span>
+                        </span>
+                    </div>
+                </div>
+            </div>
+        </section>
         
-        <!-- Empty State for Feed -->
-        <section v-else class="py-12 text-center bg-white rounded-2xl border border-gray-100 border-dashed">
+        <!-- Empty State for Feed (Both Empty) -->
+        <section v-if="regionalFeed.length === 0 && nationalFeed.length === 0" class="py-12 text-center bg-white rounded-2xl border border-gray-100 border-dashed">
             <div class="text-4xl mb-3">🔍</div>
             <h3 class="text-lg font-bold text-gray-900 mb-2">아직 추천된 정책이 없어요</h3>
             <p class="text-gray-500 mb-6">프로필을 완성하면 딱 맞는 혜택을 찾아드릴게요!</p>
