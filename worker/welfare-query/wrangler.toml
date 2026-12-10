@@ -1,0 +1,15 @@
+name = "benny-welfare-chat"
+main = "worker.mjs"
+compatibility_date = "2026-12-09"
+workers_dev = false
+preview_urls = false
+routes = [{ pattern = "benny-pick.lynply.com/api/beta/*", zone_name = "lynply.com" }]
+
+[[vpc_services]]
+binding = "WELFARE"
+service_id = "01a25ec7-f4ce-7211-835a-0be21faa6bfd"
+
+[[ratelimits]]
+name = "QUERY_LIMIT"
+namespace_id = "253017"
+simple = { limit = 30, period = 60 }
