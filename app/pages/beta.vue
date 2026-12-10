@@ -78,13 +78,16 @@ async function search(question:string,area='',previous=''){
   childAge.value=result.childAge??null;
   if(lookupIntent.value==='childcare')profile.value={};
   if(result.intent==='grandparent'&&profile.value.grandparent===undefined)profile.value.grandparent=true;
-  location.value=result.location||null;items.value=result.items;searched.value=true;
+  location.value=result.location??(area?location.value:null);items.value=result.items;searched.value=true;
   for(const k of Object.keys(details))delete details[k];
   const reported=result.items.filter(p=>profile.value.grandparent&&(p.id==='WLF00001068'&&p.source==='central'||p.id==='WLF00002009'&&p.source==='regional'));
   const firstHousing=youthHousing.value?result.items.slice(0,2):[];
   await Promise.all([...new Set([...reported,...firstHousing])].map(detail));
   const place=location.value?.label;
-  if(!items.value.length){bot((place?place+' 및 전국 사업 중 ':'최근 확인한 사업 중 ')+'이번 질문에 맞는 사업을 찾지 못했어요. 관심 있는 지원이나 사업명을 조금 더 알려주세요.');}
+  if(!items.value.length){
+    if(!location.value?.unresolved&&!location.value?.choices?.length)
+      bot((place?place+' 및 전국 사업 중 ':'최근 확인한 사업 중 ')+'이번 질문에 맞는 사업을 찾지 못했어요. 관심 있는 지원이나 사업명을 조금 더 알려주세요.');
+  }
   else {
     if(result.reply && recommended.value.some(({p})=>p.id===result.reply?.evidenceId))bot(result.reply.lead);
     else if (lookupIntent.value==='childcare') {
@@ -115,7 +118,7 @@ async function send(input=draft.value){
   const answerIndex=messages.value.length;
   asked.value=undefined;choices.value=[];
   try{
-    if(previousPlace?.choices?.length&&!newTopic&&!parsed.grandparent){
+    if((previousPlace?.choices?.length||previousPlace?.unresolved)&&!newTopic&&!parsed.grandparent){
       await search(topic.value,text.slice(0,25));
     }else if(searched.value && profile.value.grandparent && hasReply && !addressChange && !newTopic){
       Object.assign(profile.value,parsed);

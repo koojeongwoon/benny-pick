@@ -1,4 +1,4 @@
-import { reserveAI } from "./ai-budget.mjs";
+import { reserveAI, settleAI } from "./ai-budget.mjs";
 
 export const MODEL = "@cf/openai/gpt-oss-120b";
 export const CLASSIFIER = "@cf/cloudflare/clef-flash";
@@ -54,13 +54,17 @@ lead에는 지원 유형과 사용자가 먼저 확인할 조건을 자연스럽
 제공한 제목, 검색어 및 확인할 항목만 근거로 사용하세요. 나이 숫자, 소득·금액 수치, 날짜, 확정 자격, 접수 상태, 외부 링크는 넣지 마세요.`;
 
 async function run(env, model, input) {
-  if (!env.AI || !await reserveAI(env, model, input)) return null;
+  if (!env.AI) return null;
+  const reservation = await reserveAI(env, model, input);
+  if (!reservation) return null;
   try {
     let timer;
-    return await Promise.race([
+    const result = await Promise.race([
       env.AI.run(model, input),
       new Promise(resolve => { timer = setTimeout(() => resolve(null), 5500); }),
     ]).finally(() => clearTimeout(timer));
+    await settleAI(reservation, model, result?.usage);
+    return result;
   } catch {
     return null;
   }
@@ -83,6 +87,12 @@ async function structured(env, system, input, schema, tokens) {
   }
 }
 
+function childcareFallback(question) {
+  return /\d{1,2}\s*(?:살|세)\s*(?:된\s*)?(?:아이|자녀|아기|아동)/.test(question)
+    && /키우|키워|양육/.test(question)
+    && !/조손|손주|손자|손녀|한부모|출산|장애/.test(question);
+}
+
 export async function lookupPlan(env, question, area, previousArea, previousIntent = "") {
   const classifierText = question
     .replace(/\b\d{6}[- ]?\d{7}\b/g, "[번호]")
@@ -94,9 +104,12 @@ export async function lookupPlan(env, question, area, previousArea, previousInte
     questions: {kind: REQUEST_KIND, route: ROUTE_CLASSIFICATION},
   });
   const kind = result?.answers?.kind?.choice;
-  if (kind !== "topic" && kind !== "named_policy") return null;
-  const choice = kind === "named_policy" ? "exact_title" : result.answers.route?.choice;
-  if (typeof choice !== "string" || !Object.hasOwn(ROUTE_CLASSIFICATION.criteria, choice)) return null;
+  const decision = kind === "named_policy" ? "exact_title" : kind === "topic" ? result.answers.route?.choice : undefined;
+  const valid = typeof decision === "string" && Object.hasOwn(ROUTE_CLASSIFICATION.criteria, decision);
+  const choice = (!valid || decision === "general") && childcareFallback(question)
+    ? "childcare"
+    : valid ? decision : null;
+  if (!choice) return null;
 
   const extracted = choice === "exact_title"
     ? await structured(env, TITLE_PROMPT, {question: classifierText}, titleSchema, 220)
@@ -113,7 +126,7 @@ export async function lookupPlan(env, question, area, previousArea, previousInte
   };
 }
 
-export async function naturalReply(ai, intent, items) {
+export async function naturalReply(ai, intent, items, childAge, location) {
   const candidates = items.slice(0, 3).map(p => ({
     id: p.id, title: p.title, area: p.area ?? "전국", status: p.status,
     matchedTerms: [...new Set(p.trace?.matches?.map(hit => hit.word) ?? [])].slice(0, 8),
@@ -124,7 +137,8 @@ export async function naturalReply(ai, intent, items) {
     : intent === "grandparent" ? ["손자녀 나이", "세대 구성"]
       : intent === "childcare" ? ["아이의 만 나이", "어린이집·유치원 이용 여부"]
         : ["사업별 지원 대상", "공식 접수 안내"];
-  const result = await structured(ai, ANSWER_PROMPT, {intent, candidates, checks}, answerSchema, 600);
+  const context = intent === "childcare" ? {childAge: childAge ?? null, area: location?.label ?? null} : {};
+  const result = await structured(ai, ANSWER_PROMPT, {intent, candidates, checks, ...context}, answerSchema, 600);
   if (!result || typeof result.lead !== "string") return null;
   const referenced = candidates.find(p => p.id === result.evidenceId);
   if (!referenced) return null;
