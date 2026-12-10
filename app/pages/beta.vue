@@ -1,26 +1,27 @@
 <script setup lang="ts">
-import { assess, interpret, type Profile, type Screen, type Prompt } from '~/utils/benefitChat';
+import { assess, benefitGuidance, interpret, type BenefitGuidance, type Check, type Profile, type Screen, type Prompt } from '~/utils/benefitChat';
 type Policy={source:string;id:string;title:string;status:string;area?:string;province?:string;checked:string};
 type Detail={target:string;criteria:string;facts:{scope:string;quote:string;effect:string}[];screening?:Screen|null};
 type Place={label?:string;city?:string;province?:string;choices?:string[]};
 type Search={items:Policy[];location?:Place|null};
-type Line={who:'user'|'bot';text:string};
+type Result={p:Policy;check?:Check;guidance:BenefitGuidance;periods:string[]};
+type Line={who:'user'|'bot';text:string}|{who:'results';rows:Result[];excluded:{p:Policy;check?:Check}[]};
 useHead({title:'베니픽 | 우리 집 복지 찾기',htmlAttrs:{lang:'ko'}});
 const draft=ref(''), messages=ref<Line[]>([]), loading=ref(false), items=ref<Policy[]>([]), location=ref<Place|null>(null);
 const profile=ref<Profile>({}), topic=ref(''), asked=ref<Prompt>(), choices=ref<string[]>([]);
 const details=reactive<Record<string,Detail>>({}), errors=reactive<Record<string,string>>({});
-const edit=ref<HTMLInputElement>(), end=ref<HTMLElement>(), searched=ref(false);
-const key=(p:Policy)=>p.source+'/'+p.id;
+const edit=ref<HTMLInputElement>(), conversation=ref<HTMLElement>(), searched=ref(false);
+const key=(p:Policy)=>p.source+'/'+p.id+'/'+p.checked;
 const examples=['용인에서 중학생 손녀를 키워요','천안에서 손자를 키우고 있어요','청년 주거 지원이 궁금해요'];
 const official=(p:Policy)=>'https://www.bokjiro.go.kr/ssis-tbu/twataa/wlfareInfo/moveTWAT52011M.do?wlfareInfoId='+encodeURIComponent(p.id)+'&wlfareInfoReldBztpCd='+(p.source==='central'?'01':'02');
-const stamp=(p:Policy)=>new Intl.DateTimeFormat('ko-KR',{timeZone:'Asia/Seoul',year:'numeric',month:'long',day:'numeric'}).format(new Date(p.checked));
 const areaName=(p:Policy)=>p.source==='central'?'전국':[p.province,p.area].filter(Boolean).join(' ')||'지자체';
 const rank=computed(()=>items.value.map(p=>{
   const s=details[key(p)]?.screening;
   const check=profile.value.grandparent&&s?assess(s,profile.value):undefined;
   return {p,check};
 }).sort((a,b)=>(a.check?.rank??2)-(b.check?.rank??2)||Number(b.p.status==='open')-Number(a.p.status==='open')));
-const recommended=computed(()=>rank.value.filter(x=>x.check?.rank!==4));
+const recommended=computed(()=>rank.value.filter(({p,check})=>
+  check?.rank!==4 && (!profile.value.grandparent || check || p.title.includes('조손'))));
 const excluded=computed(()=>rank.value.filter(x=>x.check?.rank===4));
 const bot=(text:string)=>messages.value.push({who:'bot',text});
 function failure(e:unknown){
@@ -31,6 +32,20 @@ async function detail(p:Policy){
   delete errors[id];
   try{details[id]=await $fetch<Detail>('/api/beta/detail',{method:'POST',body:{source:p.source,id:p.id},retry:0});}
   catch(e){errors[id]=failure(e);}
+}
+function showResults(){
+  if (!items.value.length) return;
+  const rows = recommended.value.map(({p,check})=>{
+    const d=details[key(p)];
+    return {p,check,guidance:benefitGuidance(d?.screening??undefined,profile.value,areaName(p),p.title),
+      periods:[...new Set(d?.facts.filter(f=>f.effect==='period').map(f=>f.quote))]};
+  });
+  if (!rows.length && !excluded.value.length) {
+    bot('조부모가 손자녀를 키우는 가구를 지원한다고 확인할 수 있는 사업을 찾지 못했어요. 필요한 지원을 알려주시면 그에 맞춰 찾아볼게요.');
+    return;
+  }
+  if(rows.length) bot('먼저 확인해 볼 사업이에요.');
+  messages.value.push({who:'results',rows,excluded:[...excluded.value]});
 }
 function follow(){
   asked.value=undefined;choices.value=[];
@@ -51,7 +66,7 @@ async function search(question:string,area='',previous=''){
   await Promise.all(pilot.map(detail));
   const place=location.value?.label;
   if(!items.value.length){bot((place?place+' 및 전국 사업 중 ':'최근 확인한 사업 중 ')+'이번 질문에 맞는 사업을 찾지 못했어요. 관심 있는 지원이나 사업명을 조금 더 알려주세요.');}
-  else bot((place?place+'에 적용되는 사업과 전국 사업을':'전국 사업을 먼저')+' 찾아봤어요.'+(place?'': ' 사는 곳을 말씀하시면 지역 사업도 함께 볼 수 있어요.'));
+  else if(!place&&!location.value?.choices?.length) bot('전국 사업부터 볼게요. 사는 곳을 알려주시면 지역 지원도 찾아볼 수 있어요.');
 }
 function reset(){
   profile.value={};messages.value=[];items.value=[];topic.value='';asked.value=undefined;choices.value=[];location.value=null;searched.value=false;draft.value='';
@@ -67,16 +82,14 @@ async function send(input=draft.value){
   const newTopic=/청년|출산|임신|장애|월세|노인|한부모/.test(text)&&!(/조손|손녀|손자|손주/.test(text));
   const hasReply=Object.keys(parsed).some(k=>k!=='grandparent');
   draft.value='';messages.value.push({who:'user',text});loading.value=true;
+  const answerIndex=messages.value.length;
   asked.value=undefined;choices.value=[];
   try{
     if(previousPlace?.choices?.length&&!newTopic&&!parsed.grandparent){
       await search(topic.value,text.slice(0,25));
     }else if(searched.value && profile.value.grandparent && hasReply && !addressChange && !newTopic){
       Object.assign(profile.value,parsed);
-      const miss=excluded.value.find(x=>x.check?.reasons.length);
-      if(miss)bot(miss.p.title+' · '+miss.check!.reasons[0]);
-      else if(active?.field==='amount' && parsed.amount==='unknown')bot('소득인정액을 확인할 때까지 소득 조건은 미확인으로 둘게요.');
-      else bot('말씀하신 내용을 반영해 사업별 조건을 다시 확인했어요.');
+      if(active?.field==='amount' && parsed.amount==='unknown')bot('소득인정액은 우선 미확인으로 둘게요.');
     }else{
       if(newTopic)profile.value={};
       Object.assign(profile.value,parsed);
@@ -88,9 +101,14 @@ async function send(input=draft.value){
         await search(text);
       }
     }
+    showResults();
     follow();
   }catch(e){bot(failure(e));}
-  finally{loading.value=false;await nextTick();end.value?.scrollIntoView({block:'nearest'});edit.value?.focus({preventScroll:true});}
+  finally{
+    loading.value=false;
+    await nextTick();
+    conversation.value?.querySelector('[data-line="'+answerIndex+'"]')?.scrollIntoView({block:'start'});
+  }
 }
 </script>
 <template>
@@ -102,34 +120,48 @@ async function send(input=draft.value){
         <p>사는 곳이나 가족 상황을 편하게 말씀해 주세요.</p>
         <div class="examples"><button v-for="ex in examples" :key="ex" @click="send(ex)">{{ ex }}</button></div>
       </section>
-      <section aria-label="대화" aria-live="polite" class="conversation">
-        <p v-for="(line,i) in messages" :key="i" :class="line.who">{{ line.text }}</p>
-        <p v-if="loading" class="bot">확인하고 있어요…</p>
+      <section ref="conversation" aria-label="대화" class="conversation">
+        <template v-for="(line,i) in messages" :key="i">
+          <div v-if="line.who==='results'" class="results" :data-line="i">
+            <ChatBenefitCarousel v-if="line.rows.length" :count="line.rows.length">
+              <article v-for="{p,check,guidance,periods} in line.rows" :key="key(p)" class="policy">
+                <div class="meta"><span>{{ areaName(p) }}</span><span>{{ p.status==='open'?'접수 중':'현재 접수 여부 확인 필요' }}</span></div>
+                <h2>{{ p.title }}</h2>
+                <div class="guidance">
+                  <div><h3>왜 나왔나요?</h3><p>{{ guidance.why }}</p></div>
+                  <div><h3>신청 전에 할 일</h3>
+                    <ul><li v-for="item in guidance.preparation" :key="item">{{ item }}</li><li>{{ guidance.nextStep }}</li></ul>
+                  </div>
+                </div>
+                <p v-for="period in periods" :key="period" class="intake-period">{{ period }}</p>
+                <a :href="official(p)" target="_blank" rel="noopener noreferrer">복지로에서 사업 확인 ↗</a>
+                <details @toggle="($event.target as HTMLDetailsElement).open && detail(p)">
+                  <summary>어떤 조건을 확인했나요?</summary>
+                  <ul v-if="check?.reasons.length"><li v-for="reason in check.reasons" :key="reason">{{ reason }}</li></ul>
+                  <p v-if="errors[key(p)]">{{ errors[key(p)] }} <button @click="detail(p)">다시 조회</button></p>
+                  <template v-else-if="details[key(p)]">
+                    <h3>사업 안내의 지원 대상</h3><p>{{ details[key(p)]!.target || details[key(p)]!.criteria || '보여줄 지원 대상 설명이 없어요.' }}</p>
+                  </template>
+                  <p v-else>지원 대상을 불러오고 있어요…</p>
+                </details>
+              </article>
+            </ChatBenefitCarousel>
+            <details v-if="line.excluded.length" class="more" :open="!line.rows.length">
+              <summary>말씀하신 조건과 맞지 않는 지원 {{ line.excluded.length }}개</summary>
+              <ul><li v-for="{p,check} in line.excluded" :key="key(p)">
+                <a :href="official(p)" target="_blank" rel="noopener noreferrer">{{ p.title }} ↗</a>
+                <p v-for="reason in check?.reasons" :key="reason">{{ reason }}</p>
+              </li></ul>
+            </details>
+          </div>
+          <p v-else :data-line="i" :class="line.who">{{ line.text }}</p>
+        </template>
+        <p v-if="loading" class="bot" role="status">확인하고 있어요…</p>
         <div v-if="choices.length && !loading" class="examples"><button v-for="choice in choices" :key="choice" @click="send(choice)">{{ choice }}</button></div>
       </section>
-      <div ref="end"></div>
       <form @submit.prevent="send()"><label class="sr-only" for="chat">메시지</label>
         <input id="chat" ref="edit" v-model="draft" maxlength="100" placeholder="베니픽에 메시지 보내기" autocomplete="off"/>
         <button :disabled="loading||!draft.trim()">보내기</button></form>
-      <section v-if="items.length" class="results" aria-label="사업별 대조 결과"><h2>지금 확인할 사업</h2>
-        <p v-if="!recommended.length">현재 대조한 조건에 맞는 후보가 없어요.</p>
-        <article v-for="{p,check} in recommended" :key="key(p)" class="policy">
-          <span class="meta">{{ areaName(p) }} · {{ check?.title || '원문 확인 후보' }}</span>
-          <h3>{{ p.title }}</h3>
-          <p v-for="reason in check?.reasons" :key="reason" class="reason">{{ reason }}</p>
-          <div class="stamp">{{ p.status==='open'?'접수 중으로 확인':'접수 여부 확인 필요' }} · 원문 확인 {{ stamp(p) }}</div>
-          <details @toggle="($event.target as HTMLDetailsElement).open && detail(p)"><summary>지원 조건 보기</summary>
-            <p v-if="errors[key(p)]">{{ errors[key(p)] }} <button @click="detail(p)">다시 조회</button></p>
-            <template v-else-if="details[key(p)]"><template v-for="f in details[key(p)]!.facts" :key="f.scope+f.quote"><h4>{{ f.scope }}</h4><p>{{ f.quote }}</p></template>
-              <h4>지원 대상 원문</h4><p>{{ details[key(p)]!.target }}</p>
-              <template v-if="details[key(p)]!.criteria && details[key(p)]!.criteria!==details[key(p)]!.target"><h4>선정 기준 원문</h4><p>{{ details[key(p)]!.criteria }}</p></template>
-            </template><p v-else>조건을 불러오고 있어요…</p>
-            <a :href="official(p)" target="_blank" rel="noopener noreferrer">복지로에서 사업 확인 ↗</a></details>
-        </article>
-        <details v-if="excluded.length" class="excluded"><summary>대조 조건이 맞지 않는 급여 {{ excluded.length }}개</summary>
-          <article v-for="{p,check} in excluded" :key="key(p)"><h3>{{ p.title }} · {{ check?.title }}</h3><p v-for="r in check?.reasons" :key="r">{{ r }}</p><a :href="official(p)" target="_blank" rel="noopener noreferrer">다른 급여와 원문 확인 ↗</a></article>
-        </details>
-      </section>
       <footer>자료 제공 · 한국사회보장정보원</footer>
     </main>
   </div>
@@ -140,7 +172,23 @@ header{background:white;border-bottom:1px solid #dce5ec}.bar,main{width:min(100%
 .brand{display:flex;align-items:center;gap:9px;font-size:1.3rem;font-weight:800}.brand img{width:34px;height:34px;object-fit:cover;border-radius:50%}
 main{padding:30px 0}.intro{padding:22px 0}.intro h1{font-size:clamp(2.2rem,5vw,3.25rem);font-weight:800;line-height:1.12;letter-spacing:-.05em}.intro em{color:#155fa9;font-style:normal}.intro p{margin:14px 0}
 .examples{display:flex;gap:8px;flex-wrap:wrap}.examples button,.bar button{font-size:.9rem;padding:7px 12px;border:1px solid #bfd3e0;border-radius:20px;background:#fff;color:#195784}
-.conversation{display:grid;gap:10px}.conversation p{padding:10px 15px;width:fit-content;max-width:90%;border-radius:14px;overflow-wrap:anywhere}.user{background:#dceeff;justify-self:end}.bot{background:white;border:1px solid #d6e1e9}
-form{display:flex;align-items:center;gap:8px;margin:14px 0;padding:7px;background:white;border:1px solid #a7bbc9;border-radius:13px}input{flex:1;min-width:0;border:0;border-radius:8px}form button{background:#155fa9;color:white;padding:8px 15px;border-radius:9px}button:disabled{opacity:.5}
-.results{margin-top:24px}.results h2,.policy h3,.excluded h3{font-size:1.15rem;font-weight:750}.policy,.excluded{background:white;border:1px solid #d5e0e7;padding:16px;border-radius:14px;margin:10px 0}.meta{color:#1e608e;font-size:.84rem}.stamp,.reason{margin-top:5px}.policy details{margin-top:9px}summary,a{color:#155fa9;font-weight:650;cursor:pointer}.policy h4{margin-top:10px;font-weight:650}.policy details p,.excluded p{white-space:pre-line;overflow-wrap:anywhere}.policy a,.excluded a{display:inline-block;margin-top:10px}.excluded article{margin:14px 0}footer{border-top:1px solid #dce5ec;margin-top:30px;padding-top:16px}
+.conversation{display:grid;gap:12px}
+.conversation > p{padding:10px 15px;width:fit-content;max-width:90%;border-radius:14px;overflow-wrap:anywhere;scroll-margin-top:16px}
+.user{background:#dceeff;justify-self:end}.bot{background:white;border:1px solid #d6e1e9}
+form{position:sticky;bottom:12px;z-index:1;display:flex;align-items:center;gap:8px;margin:14px 0;padding:7px;background:white;border:1px solid #a7bbc9;border-radius:13px}
+input{flex:1;min-width:0;border:0;border-radius:8px}form button{background:#155fa9;color:white;padding:8px 15px;border-radius:9px}button:disabled{opacity:.5}
+.results{display:grid;gap:10px;min-width:0;scroll-margin-top:16px}
+.policy,.more{background:white;border:1px solid #d5e0e7;border-radius:14px;padding:clamp(14px,3vw,20px);overflow-wrap:anywhere}
+.policy h2{margin:6px 0 14px;font-size:1.2rem;font-weight:750;line-height:1.35;letter-spacing:-.025em}
+.meta{display:flex;gap:6px 12px;flex-wrap:wrap;justify-content:space-between;color:#516675;font-size:.85rem}
+.meta span:first-child{color:#195784;font-weight:650}
+.guidance{display:grid;gap:12px}.policy h3{margin-bottom:3px;font-size:.91rem;font-weight:750}
+.policy p,.policy li,.more p{font-size:.94rem;line-height:1.55}
+.policy ul,.more ul{list-style:disc;padding-left:1.15em}.policy li+li,.more li+li{margin-top:5px}
+.intake-period,.policy details,.more ul{margin-top:10px}
+.policy details{border-top:1px solid #e5edf2;padding-top:10px}
+.policy details p{white-space:pre-line}
+summary,a{color:#155fa9;font-weight:650;cursor:pointer}
+.policy > a{display:inline-block;margin-top:13px;font-size:.94rem}
+footer{border-top:1px solid #dce5ec;margin-top:28px;padding-top:12px}
 </style>

@@ -4,6 +4,55 @@ export type Atom = {term:string; quote:string; value?:string};
 export type Screen = {kind:'cheonan'|'nationalBasic'; facts:Record<string,Atom>; year?:number; limits?:Record<string,number>};
 export type Prompt = {field:Field; text:string; options:string[]};
 export type Check = {rank:number; title:string; reasons:string[]; next?:Prompt};
+export type BenefitGuidance = {why:string; preparation:string[]; nextStep:string};
+
+export function benefitGuidance(screen:Screen|undefined, profile:Profile, area:string, title:string):BenefitGuidance {
+  if (screen?.kind==='cheonan' && profile.grandparent) {
+    const recipient:Record<string,string> = {
+      all:'조부모와 손자녀가 모두 기초생활수급자인 경우',
+      child:'손자녀만 기초생활수급자인 경우',
+      near:'차상위계층인 경우'
+    };
+    const match = recipient[String(profile.recipient)];
+    const preparation:string[] = [];
+    if (typeof profile.age!=='number') preparation.push('손자녀의 만 나이를 확인해 주세요.');
+    if (profile.composition!=='yes' && profile.foster!=='no')
+      preparation.push('조부모와 손자녀만 같은 세대인지, 가정위탁 등록이 되어 있는지 확인해 주세요.');
+    else if (profile.composition!=='yes')
+      preparation.push('조부모와 손자녀만 같은 세대인지 확인해 주세요.');
+    else if (profile.foster!=='no')
+      preparation.push('가정위탁 등록이 되어 있는지 확인해 주세요.');
+    if (!match) preparation.push('조부모와 손자녀 중 누가 기초생활수급자인지, 차상위계층에 해당하는지 확인해 주세요.');
+    return {
+      why:match?'천안에 사는 조손가구를 위한 수당이고, 말씀하신 ‘'+match+'’가 대상에 포함돼요.':'천안에 사는 조부모가 손자녀를 돌보는 경우 살펴볼 수 있는 수당이에요.',
+      preparation,
+      nextStep:'거주지 행정복지센터에 조손가정 수당 대상인지, 지금 접수하는지, 어떤 서류가 필요한지 문의해 보세요.'
+    };
+  }
+  if (screen?.kind==='nationalBasic' && profile.grandparent) {
+    const limit = screen.limits?.[String(profile.size)];
+    const preparation:string[] = [];
+    if (typeof profile.age!=='number') preparation.push('손자녀의 만 나이와 재학 여부를 확인해 주세요.');
+    if (typeof profile.amount!=='number' || limit===undefined) {
+      const threshold = limit===undefined
+        ? '소득기준은 월급 대신 소득과 재산을 함께 반영하는 ‘소득인정액’으로 확인해요.'
+        : screen.year+'년 '+profile.size+'인 가구는 월 소득인정액 '+limit.toLocaleString('ko-KR')+'원 이하가 기준이에요.';
+      preparation.push(threshold+' 모르시면 행정복지센터에서 산정을 요청해 보세요.');
+    }
+    return {
+      why:'전국 대상 아동양육비예요. 사업 안내에 조부모가 손자녀를 키우는 가구도 포함돼요.',
+      preparation,
+      nextStep:'행정복지센터에 조손가족 인정 요건과 부모 부양 여부를 어떻게 확인하는지, 신청할 때 필요한 서류가 무엇인지 문의해 보세요.'
+    };
+  }
+  return {
+    why:profile.grandparent && title.includes('조손')
+      ? area+'의 조손가정 지원 사업이에요. 세부 대상은 사업 안내에서 확인할 수 있어요.'
+      : '말씀하신 내용으로 찾은 '+area+' 사업이에요. 세부 대상은 사업 안내에서 확인할 수 있어요.',
+    preparation:[],
+    nextStep:'복지로에서 지원 대상과 신청 방법을 확인하고, 접수 여부와 제출 서류는 안내된 담당 기관에 문의해 보세요.'
+  };
+}
 const unknown = /모르|몰라|잘 몰|건너|확인 필요/;
 const yes = /^(?:네|예|응|맞아|맞아요|그래요|그렇습니다)[.!\s]*$/;
 const no = /^(?:아니요|아니오|아뇨|아니야|아니에요|아니|아닙니다)[.!\s]*$/;
