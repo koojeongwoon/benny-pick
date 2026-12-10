@@ -1,15 +1,17 @@
 <script setup lang="ts">
 import { assess, benefitGuidance, interpret, type BenefitGuidance, type Check, type Profile, type Screen, type Prompt } from '~/utils/benefitChat';
+import { isYouthHousing, youthHousingGuide } from '~/utils/policyText';
 type Policy={source:string;id:string;title:string;status:string;area?:string;province?:string;checked:string};
 type Detail={target:string;criteria:string;facts:{scope:string;quote:string;effect:string}[];screening?:Screen|null};
 type Place={label?:string;city?:string;province?:string;choices?:string[]};
 type Search={items:Policy[];location?:Place|null};
-type Result={p:Policy;check?:Check;guidance:BenefitGuidance;periods:string[]};
+type Result={p:Policy;check?:Check;guidance:BenefitGuidance;periods:string[];youthHousing:boolean};
 type Line={who:'user'|'bot';text:string}|{who:'results';rows:Result[];excluded:{p:Policy;check?:Check}[]};
 useHead({title:'베니픽 | 우리 집 복지 찾기',htmlAttrs:{lang:'ko'}});
 const draft=ref(''), messages=ref<Line[]>([]), loading=ref(false), items=ref<Policy[]>([]), location=ref<Place|null>(null);
 const profile=ref<Profile>({}), topic=ref(''), asked=ref<Prompt>(), choices=ref<string[]>([]);
 const details=reactive<Record<string,Detail>>({}), errors=reactive<Record<string,string>>({});
+const youthGuides=computed(()=>Object.fromEntries(Object.entries(details).map(([id, detail])=>[id,youthHousingGuide(detail.target)])));
 const edit=ref<HTMLInputElement>(), conversation=ref<HTMLElement>(), searched=ref(false);
 const key=(p:Policy)=>p.source+'/'+p.id+'/'+p.checked;
 const examples=['용인에서 중학생 손녀를 키워요','천안에서 손자를 키우고 있어요','청년 주거 지원이 궁금해요'];
@@ -37,14 +39,13 @@ function showResults(){
   if (!items.value.length) return;
   const rows = recommended.value.map(({p,check})=>{
     const d=details[key(p)];
-    return {p,check,guidance:benefitGuidance(d?.screening??undefined,profile.value,areaName(p),p.title),
+    return {p,check,youthHousing:isYouthHousing(topic.value),guidance:benefitGuidance(d?.screening??undefined,profile.value,areaName(p),p.title),
       periods:[...new Set(d?.facts.filter(f=>f.effect==='period').map(f=>f.quote))]};
   });
   if (!rows.length && !excluded.value.length) {
     bot('조부모가 손자녀를 키우는 가구를 지원한다고 확인할 수 있는 사업을 찾지 못했어요. 필요한 지원을 알려주시면 그에 맞춰 찾아볼게요.');
     return;
   }
-  if(rows.length) bot('먼저 확인해 볼 사업이에요.');
   messages.value.push({who:'results',rows,excluded:[...excluded.value]});
 }
 function follow(){
@@ -62,8 +63,9 @@ async function search(question:string,area='',previous=''){
   if(!result.location && previous && !area) result=await fetchArea(previous);
   location.value=result.location||null;items.value=result.items;searched.value=true;
   for(const k of Object.keys(details))delete details[k];
-  const pilot=result.items.filter(p=>profile.value.grandparent&&(p.id==='WLF00001068'&&p.source==='central'||p.id==='WLF00002009'&&p.source==='regional'));
-  await Promise.all(pilot.map(detail));
+  const reported=result.items.filter(p=>profile.value.grandparent&&(p.id==='WLF00001068'&&p.source==='central'||p.id==='WLF00002009'&&p.source==='regional'));
+  const firstHousing=isYouthHousing(topic.value)?result.items.slice(0,2):[];
+  await Promise.all([...new Set([...reported,...firstHousing])].map(detail));
   const place=location.value?.label;
   if(!items.value.length){bot((place?place+' 및 전국 사업 중 ':'최근 확인한 사업 중 ')+'이번 질문에 맞는 사업을 찾지 못했어요. 관심 있는 지원이나 사업명을 조금 더 알려주세요.');}
   else if(!place&&!location.value?.choices?.length) bot('전국 사업부터 볼게요. 사는 곳을 알려주시면 지역 지원도 찾아볼 수 있어요.');
@@ -124,10 +126,17 @@ async function send(input=draft.value){
         <template v-for="(line,i) in messages" :key="i">
           <div v-if="line.who==='results'" class="results" :data-line="i">
             <ChatBenefitCarousel v-if="line.rows.length" :count="line.rows.length">
-              <article v-for="{p,check,guidance,periods} in line.rows" :key="key(p)" class="policy">
+              <article v-for="{p,check,guidance,periods,youthHousing} in line.rows" :key="key(p)" class="policy">
                 <div class="meta"><span>{{ areaName(p) }}</span><span>{{ p.status==='open'?'접수 중':'현재 접수 여부 확인 필요' }}</span></div>
                 <h2>{{ p.title }}</h2>
-                <div class="guidance">
+                <div v-if="youthHousing && youthGuides[key(p)]" class="guidance">
+                  <div class="relevant">
+                    <h3>{{ youthGuides[key(p)]!.title }}</h3>
+                    <p>{{ youthGuides[key(p)]!.overview }}</p>
+                  </div>
+                  <div><h3>신청 전에 할 일</h3><p>{{ youthGuides[key(p)]!.check }}</p></div>
+                </div>
+                <div v-else class="guidance">
                   <div><h3>왜 나왔나요?</h3><p>{{ guidance.why }}</p></div>
                   <div><h3>신청 전에 할 일</h3>
                     <ul><li v-for="item in guidance.preparation" :key="item">{{ item }}</li><li>{{ guidance.nextStep }}</li></ul>
@@ -136,12 +145,23 @@ async function send(input=draft.value){
                 <p v-for="period in periods" :key="period" class="intake-period">{{ period }}</p>
                 <a :href="official(p)" target="_blank" rel="noopener noreferrer">복지로에서 사업 확인 ↗</a>
                 <details @toggle="($event.target as HTMLDetailsElement).open && detail(p)">
-                  <summary>어떤 조건을 확인했나요?</summary>
+                  <summary>지원 조건 자세히 보기</summary>
                   <ul v-if="check?.reasons.length"><li v-for="reason in check.reasons" :key="reason">{{ reason }}</li></ul>
                   <p v-if="errors[key(p)]">{{ errors[key(p)] }} <button @click="detail(p)">다시 조회</button></p>
-                  <template v-else-if="details[key(p)]">
-                    <h3>사업 안내의 지원 대상</h3><p>{{ details[key(p)]!.target || details[key(p)]!.criteria || '보여줄 지원 대상 설명이 없어요.' }}</p>
-                  </template>
+                  <div v-else-if="details[key(p)]" class="policy-detail">
+                    <template v-if="youthHousing && youthGuides[key(p)]">
+                      <dl v-if="youthGuides[key(p)]!.priorities.length" class="priorities">
+                        <div v-for="(row,n) in youthGuides[key(p)]!.priorities" :key="n">
+                          <dt>{{ row.label }}</dt><dd>{{ row.text }}</dd>
+                        </div>
+                      </dl>
+                      <details class="original">
+                        <summary>다른 지원 유형과 전체 원문</summary>
+                        <ChatPolicySourceText :target="details[key(p)]!.target" :criteria="details[key(p)]!.criteria" />
+                      </details>
+                    </template>
+                    <ChatPolicySourceText v-else :target="details[key(p)]!.target" :criteria="details[key(p)]!.criteria" />
+                  </div>
                   <p v-else>지원 대상을 불러오고 있어요…</p>
                 </details>
               </article>
@@ -184,6 +204,13 @@ input{flex:1;min-width:0;border:0;border-radius:8px}form button{background:#155f
 .meta span:first-child{color:#195784;font-weight:650}
 .guidance{display:grid;gap:12px}.policy h3{margin-bottom:3px;font-size:.91rem;font-weight:750}
 .policy p,.policy li,.more p{font-size:.94rem;line-height:1.55}
+.relevant{border-radius:10px;background:#eef5fc;padding:10px 12px}
+.relevant h3{color:#155384}
+.policy-detail{margin-top:12px}
+.priorities{display:grid;gap:10px}
+.priorities>div{display:grid;grid-template-columns:auto 1fr;align-items:start;gap:8px;padding:9px 10px;background:#f5f8fb;border-radius:8px}
+.priorities dt{color:#195784;font-weight:750;font-size:.86rem;line-height:1.6}
+.priorities dd{font-size:.94rem;line-height:1.55}
 .policy ul,.more ul{list-style:disc;padding-left:1.15em}.policy li+li,.more li+li{margin-top:5px}
 .intake-period,.policy details,.more ul{margin-top:10px}
 .policy details{border-top:1px solid #e5edf2;padding-top:10px}
