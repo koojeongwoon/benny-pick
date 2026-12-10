@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import worker, { AIBudget } from "../worker/welfare-query/worker.mjs";
 import { estimatedCost } from "../worker/welfare-query/ai-budget.mjs";
-import { naturalReply } from "../worker/welfare-query/chat.mjs";
+import { CLASSIFIER, MODEL, lookupPlan, naturalReply } from "../worker/welfare-query/chat.mjs";
 
 const row = {id: "WLF00003269", title: "기존주택 전세임대주택 지원사업", status: "unknown",
   trace: {matches: [{field: "rdfs:label", word: "전세"}]}};
@@ -30,8 +30,8 @@ function fakeEnv({block = false, invented = false} = {}) {
     },
     AI: {run: async (model, input) => {
       seen.llm.push({model, input});
-      const response = seen.llm.length === 1 ? {intent: "youth_housing", area: "부산", title: ""}
-        : {lead: "전세임대부터 살펴볼 만해요.", evidenceId: invented ? "WLF99999999" : row.id};
+      if (model === CLASSIFIER) return {answers: {kind: {choice:"topic"}, route: {type:"choice", choice:"youth_housing"}}};
+      const response = {lead: "전세임대부터 살펴볼 만해요.", evidenceId: invented ? "WLF99999999" : row.id};
       return {choices: [{message: {content: JSON.stringify(response)}}]};
     }},
     WELFARE: {fetch: async (_, req) => {
@@ -52,8 +52,9 @@ test("model intent selects a query and the reply references a returned policy", 
   assert.equal(seen.search[0].area, "");
   assert.equal(seen.search[0].prior_area, "용인시");
   assert.equal(seen.llm.length, 2);
-  assert.ok(seen.llm.every(x => x.model === "@cf/openai/gpt-oss-120b"));
-  assert.deepEqual(seen.budget, seen.llm.map(x => estimatedCost(x.input)));
+  assert.deepEqual(seen.llm.map(x => x.model), [CLASSIFIER, MODEL]);
+  assert.deepEqual(seen.budget, seen.llm.map(x => estimatedCost(x.model, x.input)));
+  assert.ok(seen.budget[0] < seen.budget[1]);
 });
 
 test("exhausted AI budget still returns SPARQL results", async () => {
@@ -62,6 +63,24 @@ test("exhausted AI budget still returns SPARQL results", async () => {
   assert.deepEqual((await response.json()).items, [row]);
   assert.equal(seen.llm.length, 0);
   assert.equal(seen.search[0].intent, undefined);
+});
+
+test("unsupported choices fall back and explicitly named benefit titles still work", async () => {
+  const {env} = fakeEnv();
+  const question = "용인시에서 영유아보육료 지원 신청 방법 알려주세요";
+  env.AI.run = async () => ({answers: {kind: {choice:"topic"}, route: {choice: "unregistered"}}});
+  assert.equal(await lookupPlan(env, question, "용인시", ""), null);
+  env.AI.run = async model => model === CLASSIFIER ? {answers: {kind: {choice:"named_policy"}, route: {choice: "childcare"}}}
+    : {response: {title: "영유아보육료 지원", area: "용인시"}};
+  assert.deepEqual(await lookupPlan(env, question, "", ""), {
+    question: "영유아보육료 지원", intent: "exact_title", area: "용인시", prior_area: "",
+  });
+});
+
+test("generic greetings fall through even if a welfare route has the highest probability", async () => {
+  const {env} = fakeEnv();
+  env.AI.run = async () => ({answers: {kind: {choice:"other"}, route: {choice:"childcare"}}});
+  assert.equal(await lookupPlan(env, "안녕하세요.", "", ""), null);
 });
 
 test("reply citing a policy absent from the results is discarded", async () => {
