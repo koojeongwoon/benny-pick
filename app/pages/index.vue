@@ -37,6 +37,7 @@ const startChat = () => {
       <!-- CTA Section -->
       <div class="w-full max-w-md mt-12 mb-8 space-y-4 animate-fade-in-up delay-100">
 
+        <NuxtLink to="/beta" class="block w-full rounded-xl bg-white py-3 font-semibold text-primary border border-primary">로그인 없이 복지사업 찾기</NuxtLink>
         <ButtonPrimary
           label="로그인하고 혜택 받기"
           block
