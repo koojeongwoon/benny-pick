@@ -9,6 +9,8 @@ describe('채팅 조건 대조',()=>{
     assert.deepEqual(interpret('용인에서 중학생 손녀를 키워요'),{grandparent:true,school:'lower'});
     assert.equal(interpret('가정위탁세대는 아니에요').foster,'no');
     assert.equal(interpret('가정위탁 등록됐어요').foster,'yes');
+    assert.equal(interpret('아니요. 일반 가정이에요','foster').foster,'no');
+    assert.equal(interpret('저랑 손녀 둘이에요','size').size,2);
     assert.equal(interpret('위탁인지 잘 모르겠어요','foster').foster,'unknown');
     assert.equal(interpret('저는 70세이고 손녀랑 살아요').age,undefined);
   });

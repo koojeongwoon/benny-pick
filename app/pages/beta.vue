@@ -41,8 +41,10 @@ function follow(){
   const next=rank.value.find(row=>row.check?.rank!==4 && row.check?.next)?.check?.next;
   if(next){asked.value=next;choices.value=next.options;bot(next.text);}
 }
-async function search(question:string,area=''){
-  const result=await $fetch<Search>('/api/beta/search',{method:'POST',body:{question:question.slice(0,100),area},retry:0});
+async function search(question:string,area='',previous=''){
+  const fetchArea=(hint:string)=>$fetch<Search>('/api/beta/search',{method:'POST',body:{question:question.slice(0,100),area:hint},retry:0});
+  let result=await fetchArea(area);
+  if(!result.location && previous && !area) result=await fetchArea(previous);
   location.value=result.location||null;items.value=result.items;searched.value=true;
   for(const k of Object.keys(details))delete details[k];
   const pilot=result.items.filter(p=>profile.value.grandparent&&(p.id==='WLF00001068'&&p.source==='central'||p.id==='WLF00002009'&&p.source==='regional'));
@@ -80,7 +82,7 @@ async function send(input=draft.value){
       Object.assign(profile.value,parsed);
       // Preserve household context when a later message supplies just a place.
       if(profile.value.grandparent && searched.value && !newTopic && !parsed.grandparent)
-        await search((text+' 조손가구').slice(0,100));
+        await search((text+' 조손가구').slice(0,100),'',previousPlace?.label);
       else{
         topic.value=profile.value.grandparent?'조손가구':text;
         await search(text);
