@@ -1,6 +1,7 @@
 import {describe,it} from 'node:test';
 import assert from 'node:assert/strict';
 import {assess,interpret,type Screen} from '../app/utils/benefitChat.ts';
+import {isYouthHousing,policySections,youthHousingGuide} from '../app/utils/policyText.ts';
 const age={term:'만18세 미만',quote:'만18세 미만',value:'18'};
 const local:Screen={kind:'cheonan',facts:{age}};
 const national:Screen={kind:'nationalBasic',facts:{age,schoolCap:{...age,value:'22'}},limits:{2:2729540},year:2026};
@@ -27,5 +28,29 @@ describe('채팅 조건 대조',()=>{
     assert.equal(interpret('월급은 1000만원이에요','amount').amount,'unknown');
     assert.equal(interpret('조부모 쪽 소득인정액은 270만원이에요','amount').amount,2700000);
     assert.equal(assess(national,{age:12,size:2,amount:2729541}).rank,4);
+  });
+});
+
+describe('복지사업 지원 대상 읽기',()=>{
+  it('혼합 공고에서 청년 전세임대 항목만 요약하고 순위를 보존한다',()=>{
+    const source = '[일반 전세임대주택] 무주택세대구성원\r'
+      + '[청년 전세임대주택] 무주택자인 대학생, 취업준비생, 19세~39세 청년(단, 혼인 중인 자는 제외)\r'
+      + '- (1순위) 수급자 가정의 청년\r- (2순위) 본인과 부모의 소득 확인\r'
+      + '[신혼부부 전세임대주택]\r- (1순위) 신생아가구';
+    const guide = youthHousingGuide(source);
+    assert.match(guide!.overview,/19~39세/);
+    assert.match(guide!.overview,/혼인 중/);
+    assert.deepEqual(guide!.priorities.map(row=>row.text),['수급자 가정의 청년','본인과 부모의 소득 확인']);
+    assert.equal(policySections(source).length,3);
+  });
+
+  it('줄바꿈과 따옴표 제목을 읽고 다른 유형의 조건을 섞지 않는다',()=>{
+    const source = "'일반 매입임대주택' 입주 대상자는 다음과 같습니다.\r\n(1순위) 일반 가구\n"
+      + "'청년 매입임대주택' 입주 대상자는 다음과 같습니다.\r(2순위)\r- 청년의 부모 소득 확인\r"
+      + "'신혼, 신생아 매입임대주택Ⅱ' 입주 대상자는 다음과 같습니다.\r(1순위) 신생아가구";
+    assert.deepEqual(youthHousingGuide(source)?.priorities,[{label:'2순위',text:'청년의 부모 소득 확인'}]);
+    assert.equal(youthHousingGuide('일반 공고에 청년 임대주택이 언급됩니다.'),undefined);
+    assert.equal(isYouthHousing('청년 주거 지원이 궁금해요'),true);
+    assert.equal(isYouthHousing('청년 취업 지원'),false);
   });
 });
