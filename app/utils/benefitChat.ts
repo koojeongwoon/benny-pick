@@ -41,6 +41,11 @@ export function interpret(text:string, expected?:Field, householdContext=false):
   if (expected==='recipient' && /해당 없|해당없|셋 다 아니/.test(text)) p.recipient='none';
   const size = text.match(/(\d{1,2})\s*인\s*가구/) || (expected==='size' && text.match(/^\s*(\d{1,2})\s*(?:명|인|명이에요|명입니다)?[.!\s]*$/));
   if (size && Number(size[1])>0) p.size=Number(size[1]);
+  if (expected==='size' && p.size===undefined) {
+    const counts:Record<string,number>={둘:2,'두 명':2,셋:3,'세 명':3,넷:4,'네 명':4,다섯:5,여섯:6};
+    const word=text.match(/(?:^|\s)(둘|두 명|셋|세 명|넷|네 명|다섯|여섯)(?:이에요|이요|입니다|이야| 명|이서|$)/);
+    if(word) p.size=counts[word[1]!];
+  }
   if (/소득\s*인정액/.test(text) || expected==='amount') {
     const money=text.replaceAll(',','').match(/(\d+(?:\.\d+)?)\s*(만\s*원|원)/);
     if (money && !/월급|연봉|급여액|세전|세후|(?<!조)부모(?:님| 쪽)/.test(text)) p.amount=Number(money[1])*(money[2]!.startsWith('만')?10000:1);
@@ -50,8 +55,9 @@ export function interpret(text:string, expected?:Field, householdContext=false):
     if (unknown.test(text) && p[expected]===undefined) p[expected]='unknown';
     if (expected==='age' && /^\d{1,2}$/.test(text.trim())) p.age=Number(text);
     if (expected==='foster' || expected==='composition') {
-      if (yes.test(text)) p[expected]='yes';
-      if (no.test(text)) p[expected]='no';
+      const first=text.split(/[,.!]|\s+(?:저희|저는|지금|일반)/)[0]!.trim();
+      if (p[expected]===undefined && yes.test(first)) p[expected]='yes';
+      if (p[expected]===undefined && no.test(first)) p[expected]='no';
     }
   }
   return p;
