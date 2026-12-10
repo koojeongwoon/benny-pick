@@ -23,10 +23,10 @@ export class AIBudget {
 }
 
 export function estimatedCost(input) {
-  // GPT-OSS 20B is priced at $0.20/M input and $0.30/M output tokens.
+  // GPT-OSS 120B is priced at $0.35/M input and $0.75/M output tokens.
   // Reserve UTF-8 bytes plus room for the provider's chat template, and the full output cap.
   const inputBound = new TextEncoder().encode(JSON.stringify(input)).length + 768;
-  return Math.ceil(inputBound * .2 + input.max_tokens * .3);
+  return Math.ceil(inputBound * .35 + input.max_tokens * .75);
 }
 
 export async function reserveAI(env, input) {

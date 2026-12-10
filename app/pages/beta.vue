@@ -4,14 +4,15 @@ import { isYouthHousing, youthHousingGuide } from '~/utils/policyText';
 import type { LookupTrace } from '~/utils/lookupTrace';
 type Policy={source:string;id:string;title:string;status:string;area?:string;province?:string;checked:string;priority:string;trace?:LookupTrace};
 type Detail={target:string;criteria:string;facts:{scope:string;quote:string;effect:string}[];screening?:Screen|null};
-type Place={label?:string;city?:string;province?:string;choices?:string[]};
-type Search={items:Policy[];location?:Place|null;intent?:string;reply?:{lead:string;evidenceId:string}|null};
+type Place={label?:string;city?:string;province?:string;choices?:string[];unresolved?:string};
+type Search={items:Policy[];location?:Place|null;intent?:string;childAge?:number|null;reply?:{lead:string;evidenceId:string}|null};
 type Result={p:Policy;check?:Check;guidance:BenefitGuidance;periods:string[];youthHousing:boolean};
 type Line={who:'user'|'bot';text:string}|{who:'results';rows:Result[];excluded:{p:Policy;check?:Check}[]};
 useHead({title:'베니픽 | 우리 집 복지 찾기',htmlAttrs:{lang:'ko'}});
 const draft=ref(''), messages=ref<Line[]>([]), loading=ref(false), items=ref<Policy[]>([]), location=ref<Place|null>(null);
 const profile=ref<Profile>({}), topic=ref(''), asked=ref<Prompt>(), choices=ref<string[]>([]);
 const lookupIntent=ref('');
+const childAge=ref<number|null>(null);
 const youthHousing=computed(()=>lookupIntent.value==='youth_housing'||isYouthHousing(topic.value));
 const details=reactive<Record<string,Detail>>({}), errors=reactive<Record<string,string>>({});
 const youthGuides=computed(()=>Object.fromEntries(Object.entries(details).map(([id, detail])=>[id,youthHousingGuide(detail.target)])));
@@ -57,14 +58,25 @@ function follow(){
     choices.value=location.value.choices;
     bot('같은 이름을 쓰는 지역이 있어요. 어느 지역인가요?');return;
   }
+  if(location.value?.unresolved){
+    bot('‘'+location.value.unresolved+'’이 어느 시·군·구에 있는지 알려주시면 지역 지원도 함께 볼게요.');return;
+  }
+  if(lookupIntent.value==='childcare'&&childAge.value===null&&items.value.length){
+    bot('아이의 만 나이를 알려주시면 해당 나이대 사업을 먼저 보여드릴게요.');return;
+  }
   const next=rank.value.find(row=>row.check?.rank!==4 && row.check?.next)?.check?.next;
   if(next){asked.value=next;choices.value=next.options;bot(next.text);}
 }
 async function search(question:string,area='',previous=''){
-  const fetchArea=(hint:string)=>$fetch<Search>('/api/beta/search',{method:'POST',body:{question:question.slice(0,100),area:hint,previousArea:previous?.slice(0,25)},retry:0});
+  const fetchArea=(hint:string)=>$fetch<Search>('/api/beta/search',{method:'POST',body:{
+    question:question.slice(0,100), area:hint, previousArea:previous.slice(0,25),
+    previousChildcare:lookupIntent.value==='childcare', previousChildAge:childAge.value,
+  },retry:0});
   let result=await fetchArea(area);
   if(!result.location && previous && !area && result.intent===undefined) result=await fetchArea(previous);
   lookupIntent.value=result.intent||'';
+  childAge.value=result.childAge??null;
+  if(lookupIntent.value==='childcare')profile.value={};
   if(result.intent==='grandparent'&&profile.value.grandparent===undefined)profile.value.grandparent=true;
   location.value=result.location||null;items.value=result.items;searched.value=true;
   for(const k of Object.keys(details))delete details[k];
@@ -75,12 +87,19 @@ async function search(question:string,area='',previous=''){
   if(!items.value.length){bot((place?place+' 및 전국 사업 중 ':'최근 확인한 사업 중 ')+'이번 질문에 맞는 사업을 찾지 못했어요. 관심 있는 지원이나 사업명을 조금 더 알려주세요.');}
   else {
     if(result.reply && recommended.value.some(({p})=>p.id===result.reply?.evidenceId))bot(result.reply.lead);
-    if(!place&&!location.value?.choices?.length)bot('전국 사업부터 볼게요. 사는 곳을 알려주시면 지역 지원도 찾아볼 수 있어요.');
+    else if (lookupIntent.value==='childcare') {
+      const age=childAge.value;
+      bot(age!==null && age>=3 && age<=5
+        ? '유아학비와 보육료부터 확인해 보세요. 아이의 만 나이와 유치원·어린이집 이용 여부에 따라 받을 수 있는 지원이 달라요.'
+        : '육아·보육 지원을 찾아봤어요. 아이 나이와 유치원·어린이집 이용 여부를 같이 보면 범위를 좁힐 수 있어요.');
+    }
+    if(!place&&!location.value?.choices?.length&&!location.value?.unresolved)bot('전국 사업부터 볼게요. 사는 곳을 알려주시면 지역 지원도 찾아볼 수 있어요.');
   }
 }
 function reset(){
   profile.value={};messages.value=[];items.value=[];topic.value='';asked.value=undefined;choices.value=[];location.value=null;searched.value=false;draft.value='';
   lookupIntent.value='';
+  childAge.value=null;
   for(const k of Object.keys(details)) delete details[k];
   for(const k of Object.keys(errors)) delete errors[k];
   edit.value?.focus();
@@ -109,7 +128,7 @@ async function send(input=draft.value){
         await search((text+' 조손가구').slice(0,100),'',previousPlace?.label);
       else{
         topic.value=profile.value.grandparent?'조손가구':text;
-        await search(text);
+        await search(text,'',previousPlace?.label||previousPlace?.unresolved||'');
       }
     }
     showResults();

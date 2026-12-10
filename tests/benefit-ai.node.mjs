@@ -1,6 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import worker, { AIBudget } from "../worker/welfare-query/worker.mjs";
+import { estimatedCost } from "../worker/welfare-query/ai-budget.mjs";
+import { naturalReply } from "../worker/welfare-query/chat.mjs";
 
 const row = {id: "WLF00003269", title: "기존주택 전세임대주택 지원사업", status: "unknown",
   trace: {matches: [{field: "rdfs:label", word: "전세"}]}};
@@ -26,8 +28,8 @@ function fakeEnv({block = false, invented = false} = {}) {
         return new Response(null, {status: block ? 429 : 204});
       }}),
     },
-    AI: {run: async (_, input) => {
-      seen.llm.push(input);
+    AI: {run: async (model, input) => {
+      seen.llm.push({model, input});
       const response = seen.llm.length === 1 ? {intent: "youth_housing", area: "부산", title: ""}
         : {lead: "전세임대부터 살펴볼 만해요.", evidenceId: invented ? "WLF99999999" : row.id};
       return {choices: [{message: {content: JSON.stringify(response)}}]};
@@ -50,7 +52,8 @@ test("model intent selects a query and the reply references a returned policy", 
   assert.equal(seen.search[0].area, "");
   assert.equal(seen.search[0].prior_area, "용인시");
   assert.equal(seen.llm.length, 2);
-  assert.ok(seen.budget.every(cost => cost > 0));
+  assert.ok(seen.llm.every(x => x.model === "@cf/openai/gpt-oss-120b"));
+  assert.deepEqual(seen.budget, seen.llm.map(x => estimatedCost(x.input)));
 });
 
 test("exhausted AI budget still returns SPARQL results", async () => {
@@ -65,6 +68,18 @@ test("reply citing a policy absent from the results is discarded", async () => {
   const {env} = fakeEnv({invented: true});
   const response = await worker.fetch(searchRequest(), env);
   assert.equal((await response.json()).reply, null);
+});
+
+test("only numbers already in a cited program's official title may appear in the reply", async () => {
+  const {env} = fakeEnv();
+  const title = "유아학비 지원(3~5세 누리과정 지원)";
+  const lead = title + "의 지원 대상을 확인해 보세요.";
+  const run = msg => async () => ({response: {lead: msg, evidenceId: row.id}});
+  const items = [{...row, title}];
+  env.AI.run = run(lead);
+  assert.deepEqual(await naturalReply(env, "childcare", items), {lead, evidenceId: row.id});
+  env.AI.run = run(lead + " 2027년부터 받을 수 있습니다.");
+  assert.equal(await naturalReply(env, "childcare", items), null);
 });
 
 test("concurrent reservations cannot exceed the daily budget", async () => {

@@ -4,6 +4,8 @@ export const lookupPointLabels = {
   explicitAudience: '검토 근거에 조손가족 명시',
   keyword: '사업명 또는 원문에 검색어 있음',
   grandparentTitle: '사업명에 조손 명시',
+  childcareCore: '사업명에 주요 육아·보육 지원 명시',
+  preschool: '말씀하신 나이대에서 확인할 유아 프로그램',
 };
 
 export type LookupTrace = {
