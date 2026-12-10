@@ -53,8 +53,9 @@ export default {
       if (plan) {
         const result = await response.json();
         const intent = result.intent ?? plan.intent;
-        const reply = !result.location?.choices?.length && Array.isArray(result.items)
-          ? await naturalReply(env, intent, result.items)
+        const needsArea = result.location?.choices?.length || result.location?.unresolved;
+        const reply = !needsArea && Array.isArray(result.items)
+          ? await naturalReply(env, intent, result.items, result.childAge, result.location)
           : null;
         return Response.json({...result, intent, reply}, {headers});
       }

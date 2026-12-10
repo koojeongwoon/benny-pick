@@ -7,8 +7,8 @@ import { CLASSIFIER, MODEL, lookupPlan, naturalReply } from "../worker/welfare-q
 const row = {id: "WLF00003269", title: "기존주택 전세임대주택 지원사업", status: "unknown",
   trace: {matches: [{field: "rdfs:label", word: "전세"}]}};
 
-function searchRequest() {
-  const body = JSON.stringify({question: "스물셋인데 자취방 구하는 데 도움 받을 수 있을까요?", previousArea: "용인시"});
+function searchRequest(input = {question: "스물셋인데 자취방 구하는 데 도움 받을 수 있을까요?", previousArea: "용인시"}) {
+  const body = JSON.stringify(input);
   return new Request("https://benny-pick.lynply.com/api/beta/search", {
     method: "POST",
     headers: {"Content-Type": "application/json", "Content-Length": String(Buffer.byteLength(body)), "CF-Connecting-IP": "192.0.2.4"},
@@ -19,13 +19,13 @@ function searchRequest() {
 function fakeEnv({block = false, invented = false} = {}) {
   const seen = {llm: [], search: [], budget: []};
   return {seen, env: {
-    AI_DAILY_MICRODOLLARS: "10000",
+    AI_DAILY_OVERAGE_MICRODOLLARS: "1000",
     QUERY_LIMIT: {limit: async () => ({success: true})},
     AI_BUDGET: {
       idFromName: name => name,
       get: () => ({fetch: async (_, req) => {
         seen.budget.push(Number(req.body));
-        return new Response(null, {status: block ? 429 : 204});
+        return new Response(null, {status: block ? 429 : 204, headers: {"X-Budget-Day": "2026-12-10"}});
       }}),
     },
     AI: {run: async (model, input) => {
@@ -65,6 +65,28 @@ test("exhausted AI budget still returns SPARQL results", async () => {
   assert.equal(seen.search[0].intent, undefined);
 });
 
+test("a child's age and raising context still route to childcare with no AI budget", async () => {
+  const {env, seen} = fakeEnv({block: true});
+  const question = "동천동에서 5살 아이 키워요";
+  env.WELFARE.fetch = async (_, req) => {
+    const input = JSON.parse(req.body);
+    seen.search.push(input);
+    return Response.json({items: [row], location: input.area ? {label: "경기도 용인시"} : {unresolved: "동천동"},
+      intent: input.intent, childAge: 5});
+  };
+  const first = await (await worker.fetch(searchRequest({question}), env)).json();
+  assert.equal(first.intent, "childcare");
+  assert.equal(first.childAge, 5);
+  assert.deepEqual(first.location, {unresolved: "동천동"});
+  const second = await (await worker.fetch(searchRequest({
+    question, area: "용인시 수지구예요", previousChildcare: true, previousChildAge: 5,
+  }), env)).json();
+  assert.equal(seen.search[1].question, question);
+  assert.equal(seen.search[1].area, "용인시 수지구예요");
+  assert.equal(second.childAge, 5);
+  assert.equal(second.location.label, "경기도 용인시");
+});
+
 test("unsupported choices fall back and explicitly named benefit titles still work", async () => {
   const {env} = fakeEnv();
   const question = "용인시에서 영유아보육료 지원 신청 방법 알려주세요";
@@ -101,17 +123,23 @@ test("only numbers already in a cited program's official title may appear in the
   assert.equal(await naturalReply(env, "childcare", items), null);
 });
 
-test("concurrent reservations cannot exceed the daily budget", async () => {
-  let current = {day: new Date().toISOString().slice(0, 10), used: 9700};
+test("concurrent reservations can use the free allocation and only the configured overage", async () => {
+  const day = new Date().toISOString().slice(0, 10);
+  let current = {day, used: 110700};
   let pending = Promise.resolve();
   const storage = {transaction(fn) {
     const operation = pending.then(() => fn({get: async () => current, put: async (_, entry) => {current = entry;}}));
     pending = operation;
     return operation;
   }};
-  const budget = new AIBudget({storage}, {AI_DAILY_MICRODOLLARS: "10000"});
+  const budget = new AIBudget({storage}, {AI_DAILY_OVERAGE_MICRODOLLARS: "1000"});
   const request = () => new Request("https://internal/reserve", {method: "POST", body: "250"});
   const responses = await Promise.all([budget.fetch(request()), budget.fetch(request())]);
   assert.deepEqual(responses.map(response => response.status), [204, 429]);
-  assert.equal(current.used, 9950);
+  assert.equal(current.used, 110950);
+  await budget.fetch(new Request("https://internal/settle", {method: "POST",
+    body: JSON.stringify({day, reserved: 250, actual: 40})}));
+  assert.equal(current.used, 110740);
+  assert.equal((await budget.fetch(request())).status, 204);
+  assert.equal(current.used, 110990);
 });
