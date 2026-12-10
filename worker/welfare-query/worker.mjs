@@ -1,6 +1,16 @@
+import { lookupPlan, naturalReply } from "./chat.mjs";
+export { AIBudget } from "./ai-budget.mjs";
+
 const routes = new Map([["/api/beta/search", "/search"], ["/api/beta/detail", "/detail"]]);
 const headers = {"Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"};
 const error = status => new Response("{}", {status, headers});
+
+function welfare(env, route, body) {
+  return env.WELFARE.fetch("http://welfare-query" + route, {
+    method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify(body), redirect: "manual", signal: AbortSignal.timeout(14000),
+  });
+}
 
 export default {
   async fetch(request, env) {
@@ -19,10 +29,11 @@ export default {
     try {
       const input = await request.json();
       if (route === "/search") {
-        const {question, area = ""} = input;
+        const {question, area = "", previousArea = ""} = input;
         if (typeof question !== "string" || !question.trim() || question.length > 100 ||
-            typeof area !== "string" || area.length > 25) return error(400);
-        body = {question, area};
+            typeof area !== "string" || area.length > 25 ||
+            typeof previousArea !== "string" || previousArea.length > 25) return error(400);
+        body = {question, area, prior_area: previousArea};
       } else {
         const {source, id} = input;
         if (!["central", "regional"].includes(source) || !/^WLF[0-9]{8}$/.test(id) || typeof id !== "string") return error(400);
@@ -32,11 +43,18 @@ export default {
       return error(400);
     }
     try {
-      const response = await env.WELFARE.fetch("http://welfare-query" + route, {
-        method: "POST", headers: {"Content-Type": "application/json"},
-        body: JSON.stringify(body), redirect: "manual", signal: AbortSignal.timeout(14000)
-      });
+      const plan = route === "/search"
+        ? await lookupPlan(env, body.question, body.area, body.prior_area)
+        : null;
+      const response = await welfare(env, route, plan ?? body);
       if (response.status !== 200) return error([400, 404, 429].includes(response.status) ? response.status : 503);
+      if (plan) {
+        const result = await response.json();
+        const reply = !result.location?.choices?.length && Array.isArray(result.items)
+          ? await naturalReply(env, plan.intent, result.items)
+          : null;
+        return Response.json({...result, intent: plan.intent, reply}, {headers});
+      }
       return new Response(response.body, {headers});
     } catch {
       return error(503);

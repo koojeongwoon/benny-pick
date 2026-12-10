@@ -5,6 +5,20 @@ workers_dev = false
 preview_urls = false
 routes = [{ pattern = "benny-pick.lynply.com/api/beta/*", zone_name = "lynply.com" }]
 
+[vars]
+AI_DAILY_MICRODOLLARS = "10000"
+
+[ai]
+binding = "AI"
+
+[[durable_objects.bindings]]
+name = "AI_BUDGET"
+class_name = "AIBudget"
+
+[[migrations]]
+tag = "ai-budget-v1"
+new_sqlite_classes = ["AIBudget"]
+
 [[vpc_services]]
 binding = "WELFARE"
 service_id = "01a25ec7-f4ce-7211-835a-0be21faa6bfd"

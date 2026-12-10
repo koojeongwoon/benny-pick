@@ -5,12 +5,14 @@ import type { LookupTrace } from '~/utils/lookupTrace';
 type Policy={source:string;id:string;title:string;status:string;area?:string;province?:string;checked:string;priority:string;trace?:LookupTrace};
 type Detail={target:string;criteria:string;facts:{scope:string;quote:string;effect:string}[];screening?:Screen|null};
 type Place={label?:string;city?:string;province?:string;choices?:string[]};
-type Search={items:Policy[];location?:Place|null};
+type Search={items:Policy[];location?:Place|null;intent?:string;reply?:{lead:string;evidenceId:string}|null};
 type Result={p:Policy;check?:Check;guidance:BenefitGuidance;periods:string[];youthHousing:boolean};
 type Line={who:'user'|'bot';text:string}|{who:'results';rows:Result[];excluded:{p:Policy;check?:Check}[]};
 useHead({title:'베니픽 | 우리 집 복지 찾기',htmlAttrs:{lang:'ko'}});
 const draft=ref(''), messages=ref<Line[]>([]), loading=ref(false), items=ref<Policy[]>([]), location=ref<Place|null>(null);
 const profile=ref<Profile>({}), topic=ref(''), asked=ref<Prompt>(), choices=ref<string[]>([]);
+const lookupIntent=ref('');
+const youthHousing=computed(()=>lookupIntent.value==='youth_housing'||isYouthHousing(topic.value));
 const details=reactive<Record<string,Detail>>({}), errors=reactive<Record<string,string>>({});
 const youthGuides=computed(()=>Object.fromEntries(Object.entries(details).map(([id, detail])=>[id,youthHousingGuide(detail.target)])));
 const edit=ref<HTMLInputElement>(), conversation=ref<HTMLElement>(), searched=ref(false);
@@ -40,7 +42,7 @@ function showResults(){
   if (!items.value.length) return;
   const rows = recommended.value.map(({p,check})=>{
     const d=details[key(p)];
-    return {p,check,youthHousing:isYouthHousing(topic.value),guidance:benefitGuidance(d?.screening??undefined,profile.value,areaName(p),p.title),
+    return {p,check,youthHousing:youthHousing.value,guidance:benefitGuidance(d?.screening??undefined,profile.value,areaName(p),p.title),
       periods:[...new Set(d?.facts.filter(f=>f.effect==='period').map(f=>f.quote))]};
   });
   if (!rows.length && !excluded.value.length) {
@@ -59,20 +61,26 @@ function follow(){
   if(next){asked.value=next;choices.value=next.options;bot(next.text);}
 }
 async function search(question:string,area='',previous=''){
-  const fetchArea=(hint:string)=>$fetch<Search>('/api/beta/search',{method:'POST',body:{question:question.slice(0,100),area:hint},retry:0});
+  const fetchArea=(hint:string)=>$fetch<Search>('/api/beta/search',{method:'POST',body:{question:question.slice(0,100),area:hint,previousArea:previous?.slice(0,25)},retry:0});
   let result=await fetchArea(area);
-  if(!result.location && previous && !area) result=await fetchArea(previous);
+  if(!result.location && previous && !area && result.intent===undefined) result=await fetchArea(previous);
+  lookupIntent.value=result.intent||'';
+  if(result.intent==='grandparent'&&profile.value.grandparent===undefined)profile.value.grandparent=true;
   location.value=result.location||null;items.value=result.items;searched.value=true;
   for(const k of Object.keys(details))delete details[k];
   const reported=result.items.filter(p=>profile.value.grandparent&&(p.id==='WLF00001068'&&p.source==='central'||p.id==='WLF00002009'&&p.source==='regional'));
-  const firstHousing=isYouthHousing(topic.value)?result.items.slice(0,2):[];
+  const firstHousing=youthHousing.value?result.items.slice(0,2):[];
   await Promise.all([...new Set([...reported,...firstHousing])].map(detail));
   const place=location.value?.label;
   if(!items.value.length){bot((place?place+' 및 전국 사업 중 ':'최근 확인한 사업 중 ')+'이번 질문에 맞는 사업을 찾지 못했어요. 관심 있는 지원이나 사업명을 조금 더 알려주세요.');}
-  else if(!place&&!location.value?.choices?.length) bot('전국 사업부터 볼게요. 사는 곳을 알려주시면 지역 지원도 찾아볼 수 있어요.');
+  else {
+    if(result.reply && recommended.value.some(({p})=>p.id===result.reply?.evidenceId))bot(result.reply.lead);
+    if(!place&&!location.value?.choices?.length)bot('전국 사업부터 볼게요. 사는 곳을 알려주시면 지역 지원도 찾아볼 수 있어요.');
+  }
 }
 function reset(){
   profile.value={};messages.value=[];items.value=[];topic.value='';asked.value=undefined;choices.value=[];location.value=null;searched.value=false;draft.value='';
+  lookupIntent.value='';
   for(const k of Object.keys(details)) delete details[k];
   for(const k of Object.keys(errors)) delete errors[k];
   edit.value?.focus();
@@ -184,7 +192,7 @@ async function send(input=draft.value){
       <form @submit.prevent="send()"><label class="sr-only" for="chat">메시지</label>
         <input id="chat" ref="edit" v-model="draft" maxlength="100" placeholder="베니픽에 메시지 보내기" autocomplete="off"/>
         <button :disabled="loading||!draft.trim()">보내기</button></form>
-      <footer>자료 제공 · 한국사회보장정보원</footer>
+      <footer>자료 제공 · 한국사회보장정보원<br/>질문 분류와 답변 작성에 AI가 쓰일 수 있어요. 주민등록번호나 연락처는 입력하지 마세요.</footer>
     </main>
   </div>
 </template>
