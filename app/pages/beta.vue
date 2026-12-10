@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { assess, benefitGuidance, interpret, type BenefitGuidance, type Check, type Profile, type Screen, type Prompt } from '~/utils/benefitChat';
 import { isYouthHousing, youthHousingGuide } from '~/utils/policyText';
-type Policy={source:string;id:string;title:string;status:string;area?:string;province?:string;checked:string};
+import type { LookupTrace } from '~/utils/lookupTrace';
+type Policy={source:string;id:string;title:string;status:string;area?:string;province?:string;checked:string;priority:string;trace?:LookupTrace};
 type Detail={target:string;criteria:string;facts:{scope:string;quote:string;effect:string}[];screening?:Screen|null};
 type Place={label?:string;city?:string;province?:string;choices?:string[]};
 type Search={items:Policy[];location?:Place|null};
@@ -164,6 +165,7 @@ async function send(input=draft.value){
                   </div>
                   <p v-else>지원 대상을 불러오고 있어요…</p>
                 </details>
+                <ChatLookupTrace v-if="p.trace" :trace="p.trace" :policy-id="p.id" :priority="p.priority" :area="p.area" :province="p.province" />
               </article>
             </ChatBenefitCarousel>
             <details v-if="line.excluded.length" class="more" :open="!line.rows.length">

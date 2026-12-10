@@ -1,0 +1,68 @@
+<script setup lang="ts">
+import { lookupEvidence, lookupPointLabels, type LookupTrace } from '~/utils/lookupTrace';
+
+defineProps<{
+  trace: LookupTrace;
+  policyId: string;
+  priority: string;
+  area?: string;
+  province?: string;
+}>();
+</script>
+
+<template>
+  <details class="lookup-trace">
+    <summary>조회 경로 보기</summary>
+    <div class="trace-body">
+      <p class="trace-meta"><code>{{ policyId }}</code> · 검색 점수 {{ priority }}점</p>
+      <ul v-if="trace.points.length" class="score">
+        <li v-for="entry in trace.points" :key="entry.reason">
+          {{ lookupPointLabels[entry.reason] }} <b>+{{ entry.points }}</b>
+        </li>
+      </ul>
+
+      <section v-if="trace.matches.length">
+        <h3>검색어가 걸린 곳</h3>
+        <div v-for="hit in trace.matches" :key="hit.field+'-'+hit.word" class="trace-step">
+          <strong>{{ hit.word }}</strong>
+          <p><code v-if="hit.field!=='rdfs:label'">w:sourceRecord → </code><code>{{ hit.field }}</code></p>
+          <p v-if="hit.quote" class="excerpt">“{{ hit.quote }}”</p>
+        </div>
+      </section>
+
+      <section v-if="area">
+        <h3>사업 지역</h3>
+        <p><code>w:coverage</code> → {{ area }}<template v-if="province"> → <code>w:within</code> → {{ province }}</template></p>
+      </section>
+
+      <section v-if="trace.grandparentAudience">
+        <h3>검색에 사용한 조손가구 후보 관계</h3>
+        <p><code>w:discoveryAudience → w:GrandparentHousehold</code></p>
+        <p>제나 룰 <code>listedCandidate</code>가 목록에 등재된 사업에 만든 관계예요.</p>
+      </section>
+      <section v-if="trace.evidence.length">
+        <h3>그래프에서 확인한 제나 룰 근거</h3>
+        <div v-for="key in trace.evidence" :key="key" class="trace-step">
+          <strong>{{ lookupEvidence[key].label }}</strong>
+          <p v-if="key==='sourceMention'"><code>w:sourceRecord → {{ trace.evidenceFields.join(' / ') }}</code></p>
+          <p v-else><code>{{ lookupEvidence[key].path.join(' → ') }}</code></p>
+          <p><code>{{ lookupEvidence[key].rule }}</code> → <code>{{ lookupEvidence[key].result }}</code></p>
+        </div>
+      </section>
+      <p class="trace-meta">검색 후보에 들어온 근거예요. 실제 신청 자격과 접수 여부는 사업 안내에서 확인해 주세요.</p>
+    </div>
+  </details>
+</template>
+
+<style scoped>
+.lookup-trace summary { color:#155fa9; font-size:.88rem; font-weight:650; cursor:pointer; }
+.trace-body, .trace-body section { display:grid; gap:8px; min-width:0; }
+.trace-body { margin-top:10px; font-size:.88rem; line-height:1.55; }
+.trace-step { padding:8px 10px; border-radius:8px; background:#f5f8fb; overflow-wrap:anywhere; }
+.trace-step p,.trace-body p { margin:0; }
+.trace-body code { color:#195784; font-size:.9em; }
+.trace-body h3,.trace-body strong { font-size:.88rem; font-weight:750; }
+.score { display:grid; gap:3px; margin:0; padding-left:1.1em; list-style:disc; }
+.score b { color:#195784; }
+.trace-meta,.excerpt { color:#516675; }
+</style>
