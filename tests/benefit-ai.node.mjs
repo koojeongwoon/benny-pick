@@ -7,6 +7,17 @@ import { CLASSIFIER, MODEL, lookupPlan, naturalReply } from "../worker/welfare-q
 const row = {id: "WLF00003269", title: "기존주택 전세임대주택 지원사업", status: "unknown",
   trace: {matches: [{field: "rdfs:label", word: "전세"}]}};
 
+const capabilities = {
+  version: 1,
+  scope: "지역은 검색 서버가 적용합니다. 지급 형태 필터는 제공하지 않습니다.",
+  criteria: {
+    childcare: "사업명에서 육아·보육 키워드 검색",
+    youth_housing: "청년 조건과 사업명의 주거 키워드를 함께 검색",
+    exact_title: "사업명 전체 일치",
+    general: "기본 키워드 검색",
+  },
+};
+
 function searchRequest(input = {question: "스물셋인데 자취방 구하는 데 도움 받을 수 있을까요?", previousArea: "용인시"}) {
   const body = JSON.stringify(input);
   return new Request("https://benny-pick.lynply.com/api/beta/search", {
@@ -34,7 +45,8 @@ function fakeEnv({block = false, invented = false} = {}) {
       const response = {lead: "전세임대부터 살펴볼 만해요.", evidenceId: invented ? "WLF99999999" : row.id};
       return {choices: [{message: {content: JSON.stringify(response)}}]};
     }},
-    WELFARE: {fetch: async (_, req) => {
+    WELFARE: {fetch: async (url, req) => {
+      if (new URL(url).pathname === "/capabilities") return Response.json(capabilities);
       seen.search.push(JSON.parse(req.body));
       return Response.json({items: [row], location: null});
     }},
@@ -53,6 +65,8 @@ test("model intent selects a query and the reply references a returned policy", 
   assert.equal(seen.search[0].prior_area, "용인시");
   assert.equal(seen.llm.length, 2);
   assert.deepEqual(seen.llm.map(x => x.model), [CLASSIFIER, MODEL]);
+  assert.deepEqual(seen.llm[0].input.questions.route.criteria, capabilities.criteria);
+  assert.ok(seen.llm[0].input.questions.route.instructions.includes(capabilities.scope));
   assert.deepEqual(seen.budget, seen.llm.map(x => estimatedCost(x.model, x.input)));
   assert.ok(seen.budget[0] < seen.budget[1]);
 });
@@ -68,7 +82,8 @@ test("exhausted AI budget still returns SPARQL results", async () => {
 test("a child's age and raising context still route to childcare with no AI budget", async () => {
   const {env, seen} = fakeEnv({block: true});
   const question = "동천동에서 5살 아이 키워요";
-  env.WELFARE.fetch = async (_, req) => {
+  env.WELFARE.fetch = async (url, req) => {
+    if (new URL(url).pathname === "/capabilities") return Response.json(capabilities);
     const input = JSON.parse(req.body);
     seen.search.push(input);
     return Response.json({items: [row], location: input.area ? {label: "경기도 용인시"} : {unresolved: "동천동"},
@@ -87,6 +102,34 @@ test("a child's age and raising context still route to childcare with no AI budg
   assert.equal(second.location.label, "경기도 용인시");
 });
 
+test("the gateway can advertise a new search route without a Worker change", async () => {
+  const {env, seen} = fakeEnv();
+  const fetch = env.WELFARE.fetch;
+  const criteria = {...capabilities.criteria, employment: "취업·구직 지원 검색"};
+  env.WELFARE.fetch = (url, req) => new URL(url).pathname === "/capabilities"
+    ? Response.json({...capabilities, criteria}) : fetch(url, req);
+  env.AI.run = async (model, input) => {
+    if (model !== CLASSIFIER) return null;
+    assert.deepEqual(input.questions.route.criteria, criteria);
+    return {answers: {kind: {choice: "topic"}, route: {choice: "employment"}}};
+  };
+  const response = await worker.fetch(searchRequest({question: "구직 지원 받을 수 있나요?"}), env);
+  assert.equal(response.status, 200);
+  assert.equal(seen.search[0].intent, "employment");
+});
+
+test("unavailable capability metadata keeps the gateway fallback available", async () => {
+  const {env, seen} = fakeEnv();
+  const fetch = env.WELFARE.fetch;
+  env.WELFARE.fetch = (url, req) => new URL(url).pathname === "/capabilities"
+    ? new Response(null, {status: 503}) : fetch(url, req);
+  const response = await worker.fetch(searchRequest(), env);
+  assert.equal(response.status, 200);
+  assert.deepEqual((await response.json()).items, [row]);
+  assert.equal(seen.llm.length, 0);
+  assert.equal(seen.search[0].intent, undefined);
+});
+
 test("unsupported choices fall back and explicitly named benefit titles still work", async () => {
   const {env} = fakeEnv();
   const question = "용인시에서 영유아보육료 지원 신청 방법 알려주세요";
@@ -97,6 +140,14 @@ test("unsupported choices fall back and explicitly named benefit titles still wo
   assert.deepEqual(await lookupPlan(env, question, "", ""), {
     question: "영유아보육료 지원", intent: "exact_title", area: "용인시", prior_area: "",
   });
+});
+
+test("an unconfirmed official title uses the advertised topic search", async () => {
+  const {env} = fakeEnv();
+  env.AI.run = async model => model === CLASSIFIER
+    ? {answers: {kind: {choice: "named_policy"}, route: {choice: "childcare"}}}
+    : {response: {title: "", area: ""}};
+  assert.equal((await lookupPlan(env, "육아 지원금", "", "")).intent, "childcare");
 });
 
 test("generic greetings fall through even if a welfare route has the highest probability", async () => {
