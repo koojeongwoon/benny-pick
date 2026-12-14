@@ -23,9 +23,10 @@ defineProps<{
 
       <section v-if="trace.matches.length">
         <h3>검색어가 걸린 곳</h3>
-        <div v-for="hit in trace.matches" :key="hit.field+'-'+hit.word" class="trace-step">
+        <div v-for="hit in trace.matches" :key="hit.field+'-'+hit.word+'-'+(hit.role||'')" class="trace-step">
           <strong>{{ hit.word }}</strong>
-          <p><code v-if="hit.field!=='rdfs:label'">w:sourceRecord → </code><code>{{ hit.field }}</code></p>
+          <p v-if="hit.role">{{ hit.role==='direct'?'직접 지원':'부가 지원' }} · {{ hit.scope }} <code>{{ hit.field }}</code></p>
+          <p v-else><code v-if="hit.field!=='rdfs:label'">w:sourceRecord → </code><code>{{ hit.field }}</code></p>
           <p v-if="hit.quote" class="excerpt">“{{ hit.quote }}”</p>
         </div>
       </section>

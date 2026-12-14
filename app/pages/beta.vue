@@ -61,6 +61,11 @@ function follow(){
   if(location.value?.unresolved){
     bot('‘'+location.value.unresolved+'’이 어느 시·군·구에 있는지 알려주시면 지역 지원도 함께 볼게요.');return;
   }
+  if(lookupIntent.value==='crisis'){
+    bot('지금 어떤 도움이 가장 급하신가요? 아래에서 고르거나 상황을 더 알려주세요.');
+    choices.value=['생계비 지원','채무조정','구직 지원','주거 지원','폐업 지원'];
+    return;
+  }
   if(lookupIntent.value==='childcare'&&childAge.value===null&&items.value.length){
     bot('아이의 만 나이를 알려주시면 해당 나이대 사업을 먼저 보여드릴게요.');return;
   }
@@ -85,7 +90,7 @@ async function search(question:string,area='',previous=''){
   await Promise.all([...new Set([...reported,...firstHousing])].map(detail));
   const place=location.value?.label;
   if(!items.value.length){
-    if(!location.value?.unresolved&&!location.value?.choices?.length)
+    if(lookupIntent.value!=='crisis'&&!location.value?.unresolved&&!location.value?.choices?.length)
       bot((place?place+' 및 전국 사업 중 ':'최근 확인한 사업 중 ')+'이번 질문에 맞는 사업을 찾지 못했어요. 관심 있는 지원이나 사업명을 조금 더 알려주세요.');
   }
   else {
@@ -96,7 +101,7 @@ async function search(question:string,area='',previous=''){
         ? '유아학비와 보육료부터 확인해 보세요. 아이의 만 나이와 유치원·어린이집 이용 여부에 따라 받을 수 있는 지원이 달라요.'
         : '육아·보육 지원을 찾아봤어요. 아이 나이와 유치원·어린이집 이용 여부를 같이 보면 범위를 좁힐 수 있어요.');
     }
-    if(!place&&!location.value?.choices?.length&&!location.value?.unresolved)bot('전국 사업부터 볼게요. 사는 곳을 알려주시면 지역 지원도 찾아볼 수 있어요.');
+    if(lookupIntent.value!=='crisis'&&!place&&!location.value?.choices?.length&&!location.value?.unresolved)bot('전국 사업부터 볼게요. 사는 곳을 알려주시면 지역 지원도 찾아볼 수 있어요.');
   }
 }
 function reset(){
