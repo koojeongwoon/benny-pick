@@ -1,4 +1,21 @@
 export const lookupPointLabels = {
+  direct: '원문에서 지원 목적·대상·방식과 직접 관련된 근거 확인',
+  supporting: '함께 제공되는 지원의 근거 확인',
+  titleFacet: '사업명에서 관련 분류 확인',
+  benefitFacet: '지원 내용에서 관련 분류 확인',
+  summaryFacet: '사업 개요에서 관련 분류 확인',
+  targetFacet: '지원 대상에서 관련 상황 확인',
+  selectionFacet: '선정 기준에서 관련 상황 확인',
+  stage: '원천 생애주기 일치',
+  audience: '원천 대상 분류 일치',
+  theme: '원천 관심 분야 일치',
+  delivery: '제공 방식 일치',
+  cycle: '지원 주기 일치',
+  description: '지원 내용 또는 개요에 관련 검색어 포함',
+  basicNeeds: '위기 상황의 생계 유지 지원',
+  combined: '사업명에서 여러 관련 분류 확인',
+  situationPurpose: '생활 상황과 사업의 지원 목적이 함께 일치',
+  generalAccess: '사업명에 별도의 특정 대상 표현이 적음',
   exactTitle: '입력 문장이 사업명에 포함됨',
   regionalCoverage: '해당 지역 사업',
   explicitAudience: '검토 근거에 조손가족 명시',
@@ -6,10 +23,12 @@ export const lookupPointLabels = {
   grandparentTitle: '사업명에 조손 명시',
   childcareCore: '사업명에 주요 육아·보육 지원 명시',
   preschool: '말씀하신 나이대에서 확인할 유아 프로그램',
+  singleParentAudience: '사업명 또는 지원대상에 한부모 가정 명시',
+  singleParentChildRearing: '한부모 가정 대상 근거와 자녀 양육 지원이 모두 일치',
 };
 
 export type LookupTrace = {
-  matches: { field: string; word: string; quote: string }[];
+  matches: { field: string; word: string; quote: string; scope?: string; role?: string }[];
   points: { reason: keyof typeof lookupPointLabels; points: number }[];
   evidence: ('explicit'|'sourceMention'|'combinedTag')[];
   evidenceFields: string[];
