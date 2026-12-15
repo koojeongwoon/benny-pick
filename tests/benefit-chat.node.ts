@@ -1,6 +1,6 @@
 import {describe,it} from 'node:test';
 import assert from 'node:assert/strict';
-import {assess,interpret,type Screen} from '../app/utils/benefitChat.ts';
+import {assess,interpret,benefitGuidance,type Screen} from '../app/utils/benefitChat.ts';
 import {isYouthHousing,policySections,youthHousingGuide} from '../app/utils/policyText.ts';
 const age={term:'만18세 미만',quote:'만18세 미만',value:'18'};
 const local:Screen={kind:'cheonan',facts:{age}};
@@ -52,5 +52,24 @@ describe('복지사업 지원 대상 읽기',()=>{
     assert.equal(youthHousingGuide('일반 공고에 청년 임대주택이 언급됩니다.'),undefined);
     assert.equal(isYouthHousing('청년 주거 지원이 궁금해요'),true);
     assert.equal(isYouthHousing('청년 취업 지원'),false);
+  });
+});
+
+describe('사업별 카드',()=>{
+  it('검증을 통과한 설명과 원문을 표시한다',()=>{
+    const why={line:'학생의 응시료를 지원해요.',quote:'응시 비용 지원'};
+    const step={line:'영수증은 언제까지 학교에 내야 하나요?',quote:'응시료 영수증을 학교에 제출'};
+    const sections=benefitGuidance({guidance:{why,step}});
+    assert.deepEqual(sections.map(s=>s.text),[why.line,step.line]);
+    assert.deepEqual(sections.map(s=>s.quote),[why.quote,step.quote]);
+    const method="자격증 취득 후 신청서, 자격증 사본, 응시료 영수증을 학교에 제출";
+    const parts=benefitGuidance({guidance:{why,step},evidence:{method}});
+    assert.deepEqual(parts.map(s=>s.text),[why.line,method,step.line]);
+  });
+  it('모델 설명이 없으면 해당 사업 원문만 남기고 빈 안내를 만들지 않는다',()=>{
+    assert.deepEqual(benefitGuidance({}),[]);
+    assert.equal(benefitGuidance({evidence:{target:'관내 재학생'}})[0]?.text,'관내 재학생');
+    assert.deepEqual(benefitGuidance({evidence:{benefit:'교통비 실비 보전',method:'매월 학교에 신청'}})
+      .map(s=>s.text),['교통비 실비 보전','매월 학교에 신청']);
   });
 });
