@@ -17,6 +17,27 @@ const youthHousing=computed(()=>lookupIntent.value==='youth_housing');
 const details=reactive<Record<string,Detail>>({}), errors=reactive<Record<string,string>>({});
 const youthGuides=computed(()=>Object.fromEntries(Object.entries(details).map(([id, detail])=>[id,youthHousingGuide(detail.target)])));
 const edit=ref<HTMLInputElement>(), conversation=ref<HTMLElement>();
+const shell=ref<HTMLElement>(), feed=ref<HTMLElement>();
+
+// Mobile keyboards can resize or pan only the visual viewport, leaving 100dvh unchanged.
+onMounted(() => {
+  const viewport = window.visualViewport;
+  if (!viewport) return;
+  function fitViewport() {
+    if (!shell.value || !viewport) return;
+    const style = shell.value.style;
+    const zoomed = viewport.scale !== 1;
+    style.height = zoomed ? '' : viewport.height + 'px';
+    style.top = zoomed ? '' : viewport.offsetTop + 'px';
+  }
+  fitViewport();
+  viewport.addEventListener('resize', fitViewport);
+  viewport.addEventListener('scroll', fitViewport);
+  onBeforeUnmount(() => {
+    viewport.removeEventListener('resize', fitViewport);
+    viewport.removeEventListener('scroll', fitViewport);
+  });
+});
 const key=(p:Policy)=>p.source+'/'+p.id+'/'+p.checked;
 const examples=['용인에서 중학생 손녀를 키워요','천안에서 손자를 키우고 있어요','청년 주거 지원이 궁금해요'];
 const official=(p:Policy)=>'https://www.bokjiro.go.kr/ssis-tbu/twataa/wlfareInfo/moveTWAT52011M.do?wlfareInfoId='+encodeURIComponent(p.id)+'&wlfareInfoReldBztpCd='+(p.source==='central'?'01':'02');
@@ -90,7 +111,8 @@ function reset(){
   childAge.value=null;
   for(const k of Object.keys(details)) delete details[k];
   for(const k of Object.keys(errors)) delete errors[k];
-  edit.value?.focus();
+  feed.value?.scrollTo(0,0);
+  edit.value?.focus({preventScroll:true});
 }
 async function send(input=draft.value){
   const text=input.trim();if(!text||loading.value)return;
@@ -98,6 +120,8 @@ async function send(input=draft.value){
   draft.value='';messages.value.push({who:'user',text});loading.value=true;
   const answerIndex=messages.value.length;
   choices.value=[];
+  await nextTick();
+  if(feed.value) feed.value.scrollTop=feed.value.scrollHeight;
   try{
     const pickingPlace=previousPlace?.choices?.includes(text);
     const question=pickingPlace?topic.value:text;
@@ -115,10 +139,10 @@ async function send(input=draft.value){
 }
 </script>
 <template>
-  <div class="shell">
+  <div ref="shell" class="shell">
     <header><div class="bar"><div class="brand"><img src="/benny_pick_profile.png" alt=""/>베니픽</div>
       <button v-if="messages.length" :disabled="loading" @click="reset">새 대화</button><span v-else>복지정책 챗봇</span></div></header>
-    <main>
+    <main ref="feed">
       <section v-if="!messages.length" class="intro"><h1>어떤 지원을<br/><em>찾고 계세요?</em></h1>
         <p>사는 곳이나 가족 상황을 편하게 말씀해 주세요.</p>
         <div class="examples"><button v-for="ex in examples" :key="ex" @click="send(ex)">{{ ex }}</button></div>
@@ -178,24 +202,36 @@ async function send(input=draft.value){
         <p v-if="loading" class="bot" role="status">확인하고 있어요…</p>
         <div v-if="choices.length && !loading" class="examples"><button v-for="choice in choices" :key="choice" @click="send(choice)">{{ choice }}</button></div>
       </section>
-      <form @submit.prevent="send()"><label class="sr-only" for="chat">메시지</label>
-        <input id="chat" ref="edit" v-model="draft" maxlength="100" placeholder="베니픽에 메시지 보내기" autocomplete="off"/>
-        <button :disabled="loading||!draft.trim()">보내기</button></form>
       <footer>자료 제공 · 한국사회보장정보원<br/>검색과 답변 생성을 위해 질문과 직전 대화의 일부를 OpenAI에 전송해요. 주민등록번호나 연락처는 입력하지 마세요.</footer>
     </main>
+    <form @submit.prevent="send()">
+      <label class="sr-only" for="chat">메시지</label>
+      <input id="chat" ref="edit" v-model="draft" maxlength="100" placeholder="베니픽에 메시지 보내기" autocomplete="off" enterkeyhint="send"/>
+      <button :disabled="loading||!draft.trim()">보내기</button>
+    </form>
   </div>
 </template>
 <style scoped>
-.shell{min-height:100dvh;background:#f5f8fb;color:#163049;font-family:Pretendard,system-ui,sans-serif}
-header{background:white;border-bottom:1px solid #dce5ec}.bar,main{width:min(100% - 36px,720px);margin:auto}.bar{height:64px;display:flex;align-items:center;justify-content:space-between}.bar span,.stamp,footer{color:#516675;font-size:.86rem}
+.shell{
+  position:fixed;inset:0 0 auto;height:100vh;height:100dvh;
+  display:grid;grid-template-rows:auto minmax(0,1fr) auto;grid-template-columns:minmax(0,1fr);
+  background:#f5f8fb;color:#163049;font-family:Pretendard,system-ui,sans-serif
+}
+header{background:white;border-bottom:1px solid #dce5ec}.bar,form{width:min(100% - 36px,720px);margin-inline:auto}.bar{height:64px;display:flex;align-items:center;justify-content:space-between}.bar span,.stamp,footer{color:#516675;font-size:.86rem}
 .brand{display:flex;align-items:center;gap:9px;font-size:1.3rem;font-weight:800}.brand img{width:34px;height:34px;object-fit:cover;border-radius:50%}
-main{padding:30px 0}.intro{padding:22px 0}.intro h1{font-size:clamp(2.2rem,5vw,3.25rem);font-weight:800;line-height:1.12;letter-spacing:-.05em}.intro em{color:#155fa9;font-style:normal}.intro p{margin:14px 0}
+main{
+  overflow-y:auto;overscroll-behavior-y:contain;
+  padding:30px max(18px, (100% - 720px) / 2) 12px;
+  display:flex;flex-direction:column;gap:14px
+}
+main > *{flex:none}
+.intro{padding:22px 0}.intro h1{font-size:clamp(2.2rem,5vw,3.25rem);font-weight:800;line-height:1.12;letter-spacing:-.05em}.intro em{color:#155fa9;font-style:normal}.intro p{margin:14px 0}
 .examples{display:flex;gap:8px;flex-wrap:wrap}.examples button,.bar button{font-size:.9rem;padding:7px 12px;border:1px solid #bfd3e0;border-radius:20px;background:#fff;color:#195784}
 .conversation{display:grid;gap:12px}
 .conversation > p{padding:10px 15px;width:fit-content;max-width:90%;border-radius:14px;overflow-wrap:anywhere;scroll-margin-top:16px}
 .user{background:#dceeff;justify-self:end}.bot{background:white;border:1px solid #d6e1e9}
-form{position:sticky;bottom:12px;z-index:1;display:flex;align-items:center;gap:8px;margin:14px 0;padding:7px;background:white;border:1px solid #a7bbc9;border-radius:13px}
-input{flex:1;min-width:0;border:0;border-radius:8px}form button{background:#155fa9;color:white;padding:8px 15px;border-radius:9px}button:disabled{opacity:.5}
+form{display:flex;align-items:center;gap:8px;margin-block:4px max(12px,env(safe-area-inset-bottom,0px));padding:7px;background:white;border:1px solid #a7bbc9;border-radius:13px}
+input{flex:1;min-width:0;font-size:16px;border:0;border-radius:8px}form button{background:#155fa9;color:white;padding:8px 15px;border-radius:9px}button:disabled{opacity:.5}
 .results{display:grid;gap:10px;min-width:0;scroll-margin-top:16px}
 .policy,.more{background:white;border:1px solid #d5e0e7;border-radius:14px;padding:clamp(14px,3vw,20px);overflow-wrap:anywhere}
 .policy h2{margin:6px 0 14px;font-size:1.2rem;font-weight:750;line-height:1.35;letter-spacing:-.025em}
@@ -216,5 +252,5 @@ input{flex:1;min-width:0;border:0;border-radius:8px}form button{background:#155f
 .policy details p{white-space:pre-line}
 summary,a{color:#155fa9;font-weight:650;cursor:pointer}
 .policy > a{display:inline-block;margin-top:13px;font-size:.94rem}
-footer{border-top:1px solid #dce5ec;margin-top:28px;padding-top:12px}
+footer{border-top:1px solid #dce5ec;margin-top:auto;padding-top:12px;word-break:keep-all}
 </style>
