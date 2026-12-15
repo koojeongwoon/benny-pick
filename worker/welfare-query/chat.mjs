@@ -1,36 +1,45 @@
 import { reserveAI, settleAI } from "./ai-budget.mjs";
 
-export const MODEL = "@cf/openai/gpt-oss-120b";
-async function run(env, model, input) {
-  if (!env.AI) return null;
-  const reservation = await reserveAI(env, model, input);
-  if (!reservation) return null;
-  try {
-    let timer;
-    const result = await Promise.race([
-      env.AI.run(model, input),
-      new Promise(resolve => { timer = setTimeout(() => resolve(null), input.max_tokens > 1000 ? 15000 : 12000); }),
-    ]).finally(() => clearTimeout(timer));
-    await settleAI(reservation, model, result?.usage);
-    return result;
-  } catch {
+export const MODEL = "gpt-5.4-mini";
+const RESPONSES_URL = "https://api.openai.com/v1/responses";
+
+// Log stage and status only. Never log prompts, model output, provider errors or credentials.
+async function structured(env, system, input, schema, tokens) {
+  if (!env.OPENAI_API_KEY) return null;
+  const name = schema.properties.intent ? "benefit_search" : "benefit_cards";
+  const body = {
+    model: MODEL, store: false, stream: false,
+    instructions: system, input: JSON.stringify(input),
+    reasoning: {effort: "none"},
+    text: {format: {type: "json_schema", name, strict: true, schema}},
+    max_output_tokens: tokens,
+  };
+  const reservation = await reserveAI(env, MODEL, body);
+  if (!reservation) {
+    console.warn("openai", name, "budget unavailable");
     return null;
   }
-}
-
-async function structured(env, system, input, schema, tokens) {
-  const result = await run(env, MODEL, {
-    messages: [{role: "system", content: system}, {role: "user", content: JSON.stringify(input)}],
-    response_format: {type: "json_schema", json_schema: schema},
-    reasoning_effort: "low",
-    max_tokens: tokens,
-    temperature: 0,
-    stream: false,
-  });
-  const value = result?.response ?? result?.choices?.[0]?.message?.content;
   try {
-    return typeof value === "string" ? JSON.parse(value) : value;
+    const response = await fetch(RESPONSES_URL, {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(tokens > 1000 ? 20000 : 12000),
+      headers: {"Content-Type":"application/json", Authorization:"Bearer " + env.OPENAI_API_KEY},
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) {
+      console.warn("openai", name, response.status);
+      // Rejected requests have no completion. Keep the reservation on ambiguous failures.
+      if ([400,401,403,404,422,429].includes(response.status)) await settleAI(reservation, MODEL, null, true);
+      return null;
+    }
+    const result = await response.json();
+    await settleAI(reservation, MODEL, result.usage);
+    if (result.status !== "completed" || !Array.isArray(result.output)) return null;
+    const content = result.output.filter(o => o.type === "message" && o.role === "assistant")
+      .flatMap(o => o.content ?? []);
+    if (content.length !== 1 || content[0].type !== "output_text") return null;
+    return JSON.parse(content[0].text);
   } catch {
+    console.warn("openai", name, "unavailable");
     return null;
   }
 }
@@ -56,7 +65,7 @@ keywords는 분류가 충분하면 빈 배열이다. 분류만으로 구별되�
 정식 사업명을 명시하면 exact_title이고 title에 원문 사업명을 복사한다. area는 명시된 지역, childAge는 명시된 자녀의 만 나이만 넣는다. 비어있는 값은 "", [], 나이 미상은 -1.`;
 
 export async function lookupPlan(env, question, area, previousArea, previousIntent = "", previousQuestion = "", previousKeywords = []) {
-  if (!env.AI) return null;
+  if (!env.OPENAI_API_KEY) return null;
   let catalog;
   try {
     const response = await env.WELFARE.fetch("http://welfare-query/capabilities", {
@@ -70,18 +79,18 @@ export async function lookupPlan(env, question, area, previousArea, previousInte
   const schema = {
     type:"object", additionalProperties:false,
     properties:{
-      keywords:{type:"array",items:{type:"string"}},
+      keywords:{type:"array",maxItems:4,items:{type:"string"}},
       intent:{type:"string", enum:Object.keys(criteria)}, continues:{type:"boolean"},
       title:{type:"string"}, area:{type:"string"}, childAge:{type:"integer"},
-      concepts:{type:"array",items:{type:"string",enum:Object.keys(concepts)}},
+      concepts:{type:"array",maxItems:6,items:{type:"string",enum:Object.keys(concepts)}},
       clarify:{type:"string"},
     },
-    required:["intent","continues","title","area","childAge","concepts","keywords","clarify"],
+    required:["keywords","intent","continues","title","area","childAge","concepts","clarify"],
   };
   const result = await structured(env, PLAN_PROMPT, {
     scope, criteria, concepts, previousIntent, previousArea:mask(previousArea),
     previousQuestion:mask(previousQuestion), previousKeywords:previousKeywords.map(mask), question:mask(question), area:mask(area),
-  }, schema, 750);
+  }, schema, 500);
   if (!result || !Object.hasOwn(criteria, result.intent)) return null;
   const clarification = safeLine(result.clarify, "");
   if (clarification && !result.keywords?.length && !result.concepts?.length && safeQuestion(clarification)) return {clarify:clarification};
@@ -109,7 +118,7 @@ function safeQuestion(line) {
 const cardSchema = {
   type: "object", additionalProperties: false,
   properties: {
-    cards: {type:"array", items: {
+    cards: {type:"array", maxItems:4, items: {
       type:"object", additionalProperties:false,
       properties: Object.fromEntries(["id", "why", "whyQuote", "nextStep", "stepQuote"].map(k => [k, {type:"string"}])),
       required:["id","why","whyQuote","nextStep","stepQuote"],

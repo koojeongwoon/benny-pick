@@ -1,8 +1,10 @@
-import { test } from "node:test";
+import { test, mock, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import worker, { AIBudget } from "../worker/welfare-query/worker.mjs";
 import { estimatedCost } from "../worker/welfare-query/ai-budget.mjs";
 import { MODEL, lookupPlan } from "../worker/welfare-query/chat.mjs";
+
+afterEach(() => mock.restoreAll());
 
 const row = {id: "WLF00003269", title: "기존주택 전세임대주택 지원사업", status: "unknown",
   evidence:{benefit:"기존주택 전세임대 지원",method:"주민센터에 신청서 제출"},
@@ -31,18 +33,28 @@ function searchRequest(input = {question: "스물셋인데 자취방 구하는 �
 const plan = {intent:"youth_housing", continues:false, keywords:[], concepts:[], title:"",area:"",childAge:-1,clarify:""};
 const guide = {id:row.id,why:"기존주택을 전세로 빌려 주는 사업이에요.",whyQuote:"기존주택 전세임대 지원",
   nextStep:"주민센터에 신청서를 언제까지 내야 하나요?",stepQuote:"주민센터에 신청서 제출"};
-function fakeEnv({block=false, decision=plan, response={cards:[guide],lead:"전세임대 지원을 확인해 보세요.",leadQuote:guide.whyQuote,followUp:""}}={}) {
-  const seen={llm:[],search:[],budget:[]};
+function fakeEnv({block=false, status=200, incomplete=false, decision=plan, response={cards:[guide],lead:"전세임대 지원을 확인해 보세요.",leadQuote:guide.whyQuote,followUp:""}}={}) {
+  const seen={llm:[],search:[],budget:[],settled:[]};
+  mock.method(globalThis, "fetch", async (url,req) => {
+    const input=JSON.parse(req.body);
+    seen.llm.push({model:input.model,input,url,redirect:req.redirect,auth:req.headers.Authorization});
+    if (status!==200) return Response.json({error:"private-provider-error"},{status});
+    const answer=input.text.format.schema.properties.intent?decision:response;
+    return Response.json({
+      status:incomplete?"incomplete":"completed", usage:{input_tokens:100,output_tokens:20},
+      output:[{type:"reasoning"},{type:"message",role:"assistant",content:[{type:"output_text",text:JSON.stringify(answer)}]}],
+    });
+  });
   return {seen,env:{
-    AI_DAILY_OVERAGE_MICRODOLLARS:"1000", QUERY_LIMIT:{limit:async()=>({success:true})},
+    OPENAI_API_KEY:"fixture-only", OPENAI_DAILY_LIMIT_MICRODOLLARS:"111000", QUERY_LIMIT:{limit:async()=>({success:true})},
     AI_BUDGET:{idFromName:name=>name,get:()=>({fetch:async(_,req)=>{
+      if (_.endsWith("/settle")) {
+        seen.settled.push(JSON.parse(req.body).actual);
+        return new Response(null,{status:204});
+      }
       seen.budget.push(Number(req.body));
       return new Response(null,{status:block?429:204,headers:{"X-Budget-Day":"2026-12-15"}});
     }})},
-    AI:{run:async(model,input)=>{
-      seen.llm.push({model,input});
-      return {response:input.response_format.json_schema.properties.intent?decision:response};
-    }},
     WELFARE:{fetch:async(url,req)=>{
       if(new URL(url).pathname==="/capabilities")return Response.json(capabilities);
       seen.search.push(JSON.parse(req.body));
@@ -59,7 +71,18 @@ test("model chooses from live routes and writes grounded explanations",async()=>
   assert.equal(out.items[0].guidance.why.quote,guide.whyQuote);
   assert.deepEqual(seen.llm.map(x=>x.model),[MODEL,MODEL]);
   assert.deepEqual(seen.budget,seen.llm.map(x=>estimatedCost(x.model,x.input)));
-  const [a,b]=seen.llm.map(x=>JSON.parse(x.input.messages[1].content));
+  assert.deepEqual(seen.settled,[165,165]);
+  for (const call of seen.llm) {
+    assert.equal(call.url,"https://api.openai.com/v1/responses");
+    assert.equal(call.auth,"Bearer fixture-only");
+    assert.equal(call.redirect,"error");
+    assert.equal(call.input.store,false);
+    assert.equal(call.input.text.format.strict,true);
+    assert.equal(call.input.text.format.type,"json_schema");
+    assert.ok(!JSON.stringify(call.input).includes("fixture-only"));
+  }
+  assert.ok(!JSON.stringify(seen.search).includes("fixture-only"));
+  const [a,b]=seen.llm.map(x=>JSON.parse(x.input.input));
   assert.deepEqual(a.criteria,capabilities.criteria);
   assert.deepEqual(a.concepts,capabilities.concepts);
   assert.equal(a.question,b.question);
@@ -112,7 +135,19 @@ test("exhausted budget and capability failure are visibly marked as source-only"
   }
 });
 
-test("concurrent reservations can use the free allocation and only the configured overage", async () => {
+test("key absence, rejection, or incomplete response prevents generated advice and credential leaks",async()=>{
+  for (const settings of [{status:401},{status:429},{incomplete:true},{}]){
+    const {env,seen}=fakeEnv(settings);
+    if(!Object.keys(settings).length) delete env.OPENAI_API_KEY;
+    const result=await (await worker.fetch(searchRequest(),env)).json();
+    assert.equal(result.answerMode,"source");
+    assert.ok(!JSON.stringify(result).includes("private-provider-error"));
+    assert.ok(!JSON.stringify(result).includes("fixture-only"));
+    if (settings.status) assert.deepEqual(seen.settled,[0]);
+    if (!env.OPENAI_API_KEY) assert.equal(seen.llm.length,0);
+  }
+});
+test("concurrent reservations cannot exceed the configured paid daily limit", async () => {
   const day = new Date().toISOString().slice(0, 10);
   let current = {day, used: 110700};
   let pending = Promise.resolve();
@@ -121,7 +156,7 @@ test("concurrent reservations can use the free allocation and only the configure
     pending = operation;
     return operation;
   }};
-  const budget = new AIBudget({storage}, {AI_DAILY_OVERAGE_MICRODOLLARS: "1000"});
+  const budget = new AIBudget({storage}, {OPENAI_DAILY_LIMIT_MICRODOLLARS: "111000"});
   const request = () => new Request("https://internal/reserve", {method: "POST", body: "250"});
   const responses = await Promise.all([budget.fetch(request()), budget.fetch(request())]);
   assert.deepEqual(responses.map(response => response.status), [204, 429]);

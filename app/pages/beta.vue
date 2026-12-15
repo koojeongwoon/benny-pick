@@ -181,7 +181,7 @@ async function send(input=draft.value){
       <form @submit.prevent="send()"><label class="sr-only" for="chat">메시지</label>
         <input id="chat" ref="edit" v-model="draft" maxlength="100" placeholder="베니픽에 메시지 보내기" autocomplete="off"/>
         <button :disabled="loading||!draft.trim()">보내기</button></form>
-      <footer>자료 제공 · 한국사회보장정보원<br/>질문 분류와 답변 작성에 AI가 쓰일 수 있어요. 주민등록번호나 연락처는 입력하지 마세요.</footer>
+      <footer>자료 제공 · 한국사회보장정보원<br/>검색과 답변 생성을 위해 질문과 직전 대화의 일부를 OpenAI에 전송해요. 주민등록번호나 연락처는 입력하지 마세요.</footer>
     </main>
   </div>
 </template>
