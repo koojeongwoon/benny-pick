@@ -1,22 +1,22 @@
 <script setup lang="ts">
-import { assess, benefitGuidance, interpret, type BenefitGuidance, type Check, type Profile, type Screen, type Prompt } from '~/utils/benefitChat';
-import { isYouthHousing, youthHousingGuide } from '~/utils/policyText';
+import { assess, benefitGuidance, interpret, type CardEvidence, type BenefitGuidance, type Check, type Profile, type Screen, type Prompt } from '~/utils/benefitChat';
+import { youthHousingGuide } from '~/utils/policyText';
 import type { LookupTrace } from '~/utils/lookupTrace';
-type Policy={source:string;id:string;title:string;status:string;area?:string;province?:string;checked:string;priority:string;trace?:LookupTrace};
+type Policy=CardEvidence & {source:string;id:string;title:string;status:string;area?:string;province?:string;checked:string;priority:string;trace?:LookupTrace};
 type Detail={target:string;criteria:string;facts:{scope:string;quote:string;effect:string}[];screening?:Screen|null};
 type Place={label?:string;city?:string;province?:string;choices?:string[];unresolved?:string};
-type Search={items:Policy[];location?:Place|null;intent?:string;childAge?:number|null;reply?:{lead:string;evidenceId:string}|null};
+type Search={keywords?:string[];answerMode?:'source'|'model';context?:string;followUp?:string;items:Policy[];location?:Place|null;intent?:string;childAge?:number|null;reply?:{lead:string;evidenceId:string}|null};
 type Result={p:Policy;check?:Check;guidance:BenefitGuidance;periods:string[];youthHousing:boolean};
 type Line={who:'user'|'bot';text:string}|{who:'results';rows:Result[];excluded:{p:Policy;check?:Check}[]};
 useHead({title:'베니픽 | 우리 집 복지 찾기',htmlAttrs:{lang:'ko'}});
 const draft=ref(''), messages=ref<Line[]>([]), loading=ref(false), items=ref<Policy[]>([]), location=ref<Place|null>(null);
 const profile=ref<Profile>({}), topic=ref(''), asked=ref<Prompt>(), choices=ref<string[]>([]);
-const lookupIntent=ref('');
+const lookupIntent=ref(''), previousKeywords=ref<string[]>([]);
 const childAge=ref<number|null>(null);
-const youthHousing=computed(()=>lookupIntent.value==='youth_housing'||isYouthHousing(topic.value));
+const youthHousing=computed(()=>lookupIntent.value==='youth_housing');
 const details=reactive<Record<string,Detail>>({}), errors=reactive<Record<string,string>>({});
 const youthGuides=computed(()=>Object.fromEntries(Object.entries(details).map(([id, detail])=>[id,youthHousingGuide(detail.target)])));
-const edit=ref<HTMLInputElement>(), conversation=ref<HTMLElement>(), searched=ref(false);
+const edit=ref<HTMLInputElement>(), conversation=ref<HTMLElement>();
 const key=(p:Policy)=>p.source+'/'+p.id+'/'+p.checked;
 const examples=['용인에서 중학생 손녀를 키워요','천안에서 손자를 키우고 있어요','청년 주거 지원이 궁금해요'];
 const official=(p:Policy)=>'https://www.bokjiro.go.kr/ssis-tbu/twataa/wlfareInfo/moveTWAT52011M.do?wlfareInfoId='+encodeURIComponent(p.id)+'&wlfareInfoReldBztpCd='+(p.source==='central'?'01':'02');
@@ -25,9 +25,9 @@ const rank=computed(()=>items.value.map(p=>{
   const s=details[key(p)]?.screening;
   const check=profile.value.grandparent&&s?assess(s,profile.value):undefined;
   return {p,check};
-}).sort((a,b)=>(a.check?.rank??2)-(b.check?.rank??2)||Number(b.p.status==='open')-Number(a.p.status==='open')));
-const recommended=computed(()=>rank.value.filter(({p,check})=>
-  check?.rank!==4 && (!profile.value.grandparent || check || p.title.includes('조손'))));
+}).sort((a,b)=>(a.check?.rank??2)-(b.check?.rank??2)));
+const recommended=computed(()=>rank.value.filter(({check})=>
+  check?.rank!==4));
 const excluded=computed(()=>rank.value.filter(x=>x.check?.rank===4));
 const bot=(text:string)=>messages.value.push({who:'bot',text});
 function failure(e:unknown){
@@ -43,13 +43,9 @@ function showResults(){
   if (!items.value.length) return;
   const rows = recommended.value.map(({p,check})=>{
     const d=details[key(p)];
-    return {p,check,youthHousing:youthHousing.value,guidance:benefitGuidance(d?.screening??undefined,profile.value,areaName(p),p.title),
+    return {p,check,youthHousing:youthHousing.value,guidance:benefitGuidance(p),
       periods:[...new Set(d?.facts.filter(f=>f.effect==='period').map(f=>f.quote))]};
   });
-  if (!rows.length && !excluded.value.length) {
-    bot('조부모가 손자녀를 키우는 가구를 지원한다고 확인할 수 있는 사업을 찾지 못했어요. 필요한 지원을 알려주시면 그에 맞춰 찾아볼게요.');
-    return;
-  }
   messages.value.push({who:'results',rows,excluded:[...excluded.value]});
 }
 function follow(){
@@ -61,52 +57,36 @@ function follow(){
   if(location.value?.unresolved){
     bot('‘'+location.value.unresolved+'’이 어느 시·군·구에 있는지 알려주시면 지역 지원도 함께 볼게요.');return;
   }
-  if(lookupIntent.value==='crisis'){
-    bot('지금 어떤 도움이 가장 급하신가요? 아래에서 고르거나 상황을 더 알려주세요.');
-    choices.value=['생계비 지원','채무조정','구직 지원','주거 지원','폐업 지원'];
-    return;
-  }
-  if(lookupIntent.value==='childcare'&&childAge.value===null&&items.value.length){
-    bot('아이의 만 나이를 알려주시면 해당 나이대 사업을 먼저 보여드릴게요.');return;
-  }
   const next=rank.value.find(row=>row.check?.rank!==4 && row.check?.next)?.check?.next;
   if(next){asked.value=next;choices.value=next.options;bot(next.text);}
 }
 async function search(question:string,area='',previous=''){
-  const fetchArea=(hint:string)=>$fetch<Search>('/api/beta/search',{method:'POST',body:{
-    question:question.slice(0,100), area:hint, previousArea:previous.slice(0,25),
+  const result=await $fetch<Search>('/api/beta/search',{method:'POST',body:{
+    question:question.slice(0,100), previousQuestion:topic.value.slice(0,100),previousKeywords:previousKeywords.value, area, previousArea:previous.slice(0,25),
     previousChildcare:lookupIntent.value==='childcare', previousChildAge:childAge.value,
   },retry:0});
-  let result=await fetchArea(area);
-  if(!result.location && previous && !area && result.intent===undefined) result=await fetchArea(previous);
+  topic.value=result.context||question;
+  previousKeywords.value=result.keywords??[];
   lookupIntent.value=result.intent||'';
   childAge.value=result.childAge??null;
-  if(lookupIntent.value==='childcare')profile.value={};
-  if(result.intent==='grandparent'&&profile.value.grandparent===undefined)profile.value.grandparent=true;
-  location.value=result.location??(area?location.value:null);items.value=result.items;searched.value=true;
+  // Only evaluate the separately verified household conditions after model routing.
+  profile.value=result.intent==='grandparent'
+    ? {...(result.context?profile.value:{}), ...interpret(question,asked.value?.field,true),grandparent:true}
+    : {};
+  location.value=result.location??(area?location.value:null);items.value=result.items;
   for(const k of Object.keys(details))delete details[k];
   const reported=result.items.filter(p=>profile.value.grandparent&&(p.id==='WLF00001068'&&p.source==='central'||p.id==='WLF00002009'&&p.source==='regional'));
   const firstHousing=youthHousing.value?result.items.slice(0,2):[];
   await Promise.all([...new Set([...reported,...firstHousing])].map(detail));
-  const place=location.value?.label;
-  if(!items.value.length){
-    if(lookupIntent.value!=='crisis'&&!location.value?.unresolved&&!location.value?.choices?.length)
-      bot((place?place+' 및 전국 사업 중 ':'최근 확인한 사업 중 ')+'이번 질문에 맞는 사업을 찾지 못했어요. 관심 있는 지원이나 사업명을 조금 더 알려주세요.');
-  }
-  else {
-    if(result.reply && recommended.value.some(({p})=>p.id===result.reply?.evidenceId))bot(result.reply.lead);
-    else if (lookupIntent.value==='childcare') {
-      const age=childAge.value;
-      bot(age!==null && age>=3 && age<=5
-        ? '유아학비와 보육료부터 확인해 보세요. 아이의 만 나이와 유치원·어린이집 이용 여부에 따라 받을 수 있는 지원이 달라요.'
-        : '육아·보육 지원을 찾아봤어요. 아이 나이와 유치원·어린이집 이용 여부를 같이 보면 범위를 좁힐 수 있어요.');
-    }
-    if(lookupIntent.value!=='crisis'&&!place&&!location.value?.choices?.length&&!location.value?.unresolved)bot('전국 사업부터 볼게요. 사는 곳을 알려주시면 지역 지원도 찾아볼 수 있어요.');
-  }
+  if(result.reply && recommended.value.some(({p})=>p.id===result.reply?.evidenceId))bot(result.reply.lead);
+  if(result.answerMode==='source')bot(result.items.length?'AI 설명을 불러오지 못해 사업 안내 원문을 보여드려요.':'AI 답변을 만들지 못했어요. 잠시 후 다시 시도해 주세요.');
+  else if(!result.items.length && !result.followUp && !location.value?.unresolved && !location.value?.choices?.length)
+    bot('이번 검색에서 질문에 맞는 사업을 확인하지 못했어요.');
+  return result.followUp;
 }
 function reset(){
-  profile.value={};messages.value=[];items.value=[];topic.value='';asked.value=undefined;choices.value=[];location.value=null;searched.value=false;draft.value='';
-  lookupIntent.value='';
+  profile.value={};messages.value=[];items.value=[];topic.value='';asked.value=undefined;choices.value=[];location.value=null;draft.value='';
+  lookupIntent.value='';previousKeywords.value=[];
   childAge.value=null;
   for(const k of Object.keys(details)) delete details[k];
   for(const k of Object.keys(errors)) delete errors[k];
@@ -114,33 +94,18 @@ function reset(){
 }
 async function send(input=draft.value){
   const text=input.trim();if(!text||loading.value)return;
-  const active=asked.value;const previousPlace=location.value;
-  const parsed=interpret(text,active?.field,profile.value.grandparent);
-  const addressChange=/에서|에 살|거주|이사|(?:시|구|군)예요|(?:시|구|군)이에요/.test(text);
-  const newTopic=/청년|출산|임신|장애|월세|노인|한부모/.test(text)&&!(/조손|손녀|손자|손주/.test(text));
-  const hasReply=Object.keys(parsed).some(k=>k!=='grandparent');
+  const previousPlace=location.value;
   draft.value='';messages.value.push({who:'user',text});loading.value=true;
   const answerIndex=messages.value.length;
-  asked.value=undefined;choices.value=[];
+  choices.value=[];
   try{
-    if((previousPlace?.choices?.length||previousPlace?.unresolved)&&!newTopic&&!parsed.grandparent){
-      await search(topic.value,text.slice(0,25));
-    }else if(searched.value && profile.value.grandparent && hasReply && !addressChange && !newTopic){
-      Object.assign(profile.value,parsed);
-      if(active?.field==='amount' && parsed.amount==='unknown')bot('소득인정액은 우선 미확인으로 둘게요.');
-    }else{
-      if(newTopic)profile.value={};
-      Object.assign(profile.value,parsed);
-      // Preserve household context when a later message supplies just a place.
-      if(profile.value.grandparent && searched.value && !newTopic && !parsed.grandparent)
-        await search((text+' 조손가구').slice(0,100),'',previousPlace?.label);
-      else{
-        topic.value=profile.value.grandparent?'조손가구':text;
-        await search(text,'',previousPlace?.label||previousPlace?.unresolved||'');
-      }
-    }
+    const pickingPlace=previousPlace?.choices?.includes(text);
+    const question=pickingPlace?topic.value:text;
+    const prompt=await search(question,pickingPlace?text:'',previousPlace?.label||'');
+    asked.value=undefined;
     showResults();
-    follow();
+    if(prompt)bot(prompt);
+    else follow();
   }catch(e){bot(failure(e));}
   finally{
     loading.value=false;
@@ -163,20 +128,17 @@ async function send(input=draft.value){
           <div v-if="line.who==='results'" class="results" :data-line="i">
             <ChatBenefitCarousel v-if="line.rows.length" :count="line.rows.length">
               <article v-for="{p,check,guidance,periods,youthHousing} in line.rows" :key="key(p)" class="policy">
-                <div class="meta"><span>{{ areaName(p) }}</span><span>{{ p.status==='open'?'접수 중':'현재 접수 여부 확인 필요' }}</span></div>
+                <div class="meta"><span>{{ areaName(p) }}{{ p.regionalExample?' · 지역 사례':'' }}</span><span>{{ p.status==='open'?'접수 중':'현재 접수 여부 확인 필요' }}</span></div>
                 <h2>{{ p.title }}</h2>
-                <div v-if="youthHousing && youthGuides[key(p)]" class="guidance">
-                  <div class="relevant">
-                    <h3>{{ youthGuides[key(p)]!.title }}</h3>
-                    <p>{{ youthGuides[key(p)]!.overview }}</p>
-                  </div>
-                  <div><h3>신청 전에 할 일</h3><p>{{ youthGuides[key(p)]!.check }}</p></div>
-                </div>
-                <div v-else class="guidance">
-                  <div><h3>왜 나왔나요?</h3><p>{{ guidance.why }}</p></div>
-                  <div><h3>신청 전에 할 일</h3>
-                    <ul><li v-for="item in guidance.preparation" :key="item">{{ item }}</li><li>{{ guidance.nextStep }}</li></ul>
-                  </div>
+                <div v-if="guidance.length" class="guidance">
+                  <section v-for="part in guidance" :key="part.title">
+                    <h3>{{ part.title }}</h3>
+                    <p>{{ part.text }}</p>
+                    <details v-if="part.quote && part.quote!==part.text" class="evidence">
+                      <summary>근거 원문</summary>
+                      <blockquote>{{ part.quote }}</blockquote>
+                    </details>
+                  </section>
                 </div>
                 <p v-for="period in periods" :key="period" class="intake-period">{{ period }}</p>
                 <a :href="official(p)" target="_blank" rel="noopener noreferrer">복지로에서 사업 확인 ↗</a>
@@ -219,7 +181,7 @@ async function send(input=draft.value){
       <form @submit.prevent="send()"><label class="sr-only" for="chat">메시지</label>
         <input id="chat" ref="edit" v-model="draft" maxlength="100" placeholder="베니픽에 메시지 보내기" autocomplete="off"/>
         <button :disabled="loading||!draft.trim()">보내기</button></form>
-      <footer>자료 제공 · 한국사회보장정보원<br/>질문 분류와 답변 작성에 AI가 쓰일 수 있어요. 주민등록번호나 연락처는 입력하지 마세요.</footer>
+      <footer>자료 제공 · 한국사회보장정보원<br/>검색과 답변 생성을 위해 질문과 직전 대화의 일부를 OpenAI에 전송해요. 주민등록번호나 연락처는 입력하지 마세요.</footer>
     </main>
   </div>
 </template>
@@ -241,8 +203,8 @@ input{flex:1;min-width:0;border:0;border-radius:8px}form button{background:#155f
 .meta span:first-child{color:#195784;font-weight:650}
 .guidance{display:grid;gap:12px}.policy h3{margin-bottom:3px;font-size:.91rem;font-weight:750}
 .policy p,.policy li,.more p{font-size:.94rem;line-height:1.55}
-.relevant{border-radius:10px;background:#eef5fc;padding:10px 12px}
-.relevant h3{color:#155384}
+.policy .evidence{border:0;padding:0;margin-top:5px;font-size:.85rem}
+.evidence blockquote{margin-top:6px;padding:8px 12px;border-left:3px solid #abc7dd;background:#f4f8fc;color:#38556e;line-height:1.6}
 .policy-detail{margin-top:12px}
 .priorities{display:grid;gap:10px}
 .priorities>div{display:grid;grid-template-columns:auto 1fr;align-items:start;gap:8px;padding:9px 10px;background:#f5f8fb;border-radius:8px}

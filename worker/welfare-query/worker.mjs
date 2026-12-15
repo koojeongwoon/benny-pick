@@ -1,4 +1,4 @@
-import { lookupPlan, naturalReply } from "./chat.mjs";
+import { lookupPlan, explainResults } from "./chat.mjs";
 export { AIBudget } from "./ai-budget.mjs";
 
 const routes = new Map([["/api/beta/search", "/search"], ["/api/beta/detail", "/detail"]]);
@@ -25,10 +25,15 @@ export default {
     const client = request.headers.get("CF-Connecting-IP");
     if (!client || !(await env.QUERY_LIMIT.limit({key: client})).success) return error(429);
 
-    let body;
+    let body, previousQuestion = "", previousKeywords = [];
     try {
       const input = await request.json();
       if (route === "/search") {
+        previousQuestion = input.previousQuestion ?? "";
+        previousKeywords = input.previousKeywords ?? [];
+        if (!Array.isArray(previousKeywords) || previousKeywords.length > 4 ||
+            !previousKeywords.every(t => typeof t === "string" && t.length >= 2 && t.length <= 30 && !/[\x00-\x1f\x7f]/.test(t))) return error(400);
+        if (typeof previousQuestion !== "string" || previousQuestion.length > 100) return error(400);
         const {question, area = "", previousArea = "", previousChildcare = false, previousChildAge = null} = input;
         if (typeof question !== "string" || !question.trim() || question.length > 100 ||
             typeof area !== "string" || area.length > 25 ||
@@ -46,18 +51,28 @@ export default {
     }
     try {
       const plan = route === "/search"
-        ? await lookupPlan(env, body.question, body.area, body.prior_area, body.prior_intent)
+        ? await lookupPlan(env, body.question, body.area, body.prior_area, body.prior_intent, previousQuestion, previousKeywords)
         : null;
-      const response = await welfare(env, route, plan ? {...body, ...plan} : body);
+      if (plan?.clarify) return Response.json({items:[], followUp:plan.clarify}, {headers});
+      const {context, ...query} = plan ?? {};
+      // Without a model decision only perform a literal lookup, without inferring a category.
+      if (route === "/search" && !plan) {
+        const literal = body.question.trim();
+        query.intent = literal.length >= 2 && literal.length <= 30 ? "general" : "exact_title";
+        query.decision = JSON.stringify({concepts:[], phrases:query.intent === "general" ? [literal] : []});
+      }
+      const response = await welfare(env, route, {...body,...query});
       if (response.status !== 200) return error([400, 404, 429].includes(response.status) ? response.status : 503);
-      if (plan) {
+      if (route === "/search") {
         const result = await response.json();
-        const intent = result.intent ?? plan.intent;
+        const intent = result.intent ?? plan?.intent;
         const needsArea = result.location?.choices?.length || result.location?.unresolved;
-        const reply = !needsArea && Array.isArray(result.items)
-          ? await naturalReply(env, intent, result.items, result.childAge, result.location)
+        if (needsArea) return Response.json({...result, intent}, {headers});
+        const explained = plan && Array.isArray(result.items)
+          ? await explainResults(env, body.question, {...result, intent}, context).catch(() => null)
           : null;
-        return Response.json({...result, intent, reply}, {headers});
+        return Response.json({...result, intent, ...explained, answerMode:explained && (explained.followUp || explained.reply || explained.items.some(p=>p.guidance)) ? "model" : "source",
+          keywords:plan ? JSON.parse(plan.decision).phrases : [], ...(context ? {context} : {})}, {headers});
       }
       return new Response(response.body, {headers});
     } catch {

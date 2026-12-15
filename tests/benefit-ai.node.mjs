@@ -1,14 +1,17 @@
-import { test } from "node:test";
+import { test, mock, afterEach } from "node:test";
 import assert from "node:assert/strict";
 import worker, { AIBudget } from "../worker/welfare-query/worker.mjs";
 import { estimatedCost } from "../worker/welfare-query/ai-budget.mjs";
-import { CLASSIFIER, MODEL, lookupPlan, naturalReply } from "../worker/welfare-query/chat.mjs";
+import { MODEL, lookupPlan } from "../worker/welfare-query/chat.mjs";
+
+afterEach(() => mock.restoreAll());
 
 const row = {id: "WLF00003269", title: "기존주택 전세임대주택 지원사업", status: "unknown",
+  evidence:{benefit:"기존주택 전세임대 지원",method:"주민센터에 신청서 제출"},
   trace: {matches: [{field: "rdfs:label", word: "전세"}]}};
 
 const capabilities = {
-  version: 1,
+  version: 1, concepts:{"purpose/school":"학비"},
   scope: "지역은 검색 서버가 적용합니다. 지급 형태 필터는 제공하지 않습니다.",
   criteria: {
     childcare: "사업명에서 육아·보육 키워드 검색",
@@ -27,154 +30,134 @@ function searchRequest(input = {question: "스물셋인데 자취방 구하는 �
   });
 }
 
-function fakeEnv({block = false, invented = false} = {}) {
-  const seen = {llm: [], search: [], budget: []};
-  return {seen, env: {
-    AI_DAILY_OVERAGE_MICRODOLLARS: "1000",
-    QUERY_LIMIT: {limit: async () => ({success: true})},
-    AI_BUDGET: {
-      idFromName: name => name,
-      get: () => ({fetch: async (_, req) => {
-        seen.budget.push(Number(req.body));
-        return new Response(null, {status: block ? 429 : 204, headers: {"X-Budget-Day": "2026-12-10"}});
-      }}),
-    },
-    AI: {run: async (model, input) => {
-      seen.llm.push({model, input});
-      if (model === CLASSIFIER) return {answers: {kind: {choice:"topic"}, route: {type:"choice", choice:"youth_housing"}}};
-      const response = {lead: "전세임대부터 살펴볼 만해요.", evidenceId: invented ? "WLF99999999" : row.id};
-      return {choices: [{message: {content: JSON.stringify(response)}}]};
-    }},
-    WELFARE: {fetch: async (url, req) => {
-      if (new URL(url).pathname === "/capabilities") return Response.json(capabilities);
+const plan = {eventName:"",intent:"youth_housing", continues:false, keywords:[], concepts:[], title:"",area:"",childAge:-1,clarify:""};
+const guide = {id:row.id,why:"기존주택을 전세로 빌려 주는 사업이에요.",whyQuote:"기존주택 전세임대 지원",
+  nextStep:"주민센터에 신청서를 언제까지 내야 하나요?",stepQuote:"주민센터에 신청서 제출"};
+function fakeEnv({block=false, status=200, incomplete=false, decision=plan, response={cards:[guide],lead:"전세임대 지원을 확인해 보세요.",leadQuote:guide.whyQuote,followUp:""}}={}) {
+  const seen={llm:[],search:[],budget:[],settled:[]};
+  mock.method(globalThis, "fetch", async (req) => {
+    const url=req.url, input=await req.json();
+    seen.llm.push({model:input.model,input,url,redirect:req.redirect,auth:req.headers.get("Authorization")});
+    if (status!==200) return Response.json({error:"private-provider-error"},{status});
+    const answer=input.text.format.schema.properties.intent?decision:response;
+    return Response.json({
+      status:incomplete?"incomplete":"completed", usage:{input_tokens:100,output_tokens:20},
+      output:[{type:"reasoning"},{type:"message",role:"assistant",content:[{type:"output_text",text:JSON.stringify(answer)}]}],
+    });
+  });
+  return {seen,env:{
+    OPENAI_API_KEY:"fixture-only", OPENAI_DAILY_LIMIT_MICRODOLLARS:"111000", QUERY_LIMIT:{limit:async()=>({success:true})},
+    AI_BUDGET:{idFromName:name=>name,get:()=>({fetch:async(_,req)=>{
+      if (_.endsWith("/settle")) {
+        seen.settled.push(JSON.parse(req.body).actual);
+        return new Response(null,{status:204});
+      }
+      seen.budget.push(Number(req.body));
+      return new Response(null,{status:block?429:204,headers:{"X-Budget-Day":"2026-12-15"}});
+    }})},
+    WELFARE:{fetch:async(url,req)=>{
+      if(new URL(url).pathname==="/capabilities")return Response.json(capabilities);
       seen.search.push(JSON.parse(req.body));
-      return Response.json({items: [row], location: null});
-    }},
+      return Response.json({items:[row],location:null});
+    }}
   }};
 }
-
-test("model intent selects a query and the reply references a returned policy", async () => {
-  const {env, seen} = fakeEnv();
-  const response = await worker.fetch(searchRequest(), env);
-  const result = await response.json();
-  assert.equal(result.intent, "youth_housing");
-  assert.equal(result.reply.evidenceId, row.id);
-  assert.deepEqual(result.items, [row]);
-  assert.equal(seen.search[0].intent, "youth_housing");
-  assert.equal(seen.search[0].area, "");
-  assert.equal(seen.search[0].prior_area, "용인시");
-  assert.equal(seen.llm.length, 2);
-  assert.deepEqual(seen.llm.map(x => x.model), [CLASSIFIER, MODEL]);
-  assert.deepEqual(seen.llm[0].input.questions.route.criteria, capabilities.criteria);
-  assert.ok(seen.llm[0].input.questions.route.instructions.includes(capabilities.scope));
-  assert.deepEqual(seen.budget, seen.llm.map(x => estimatedCost(x.model, x.input)));
-  assert.ok(seen.budget[0] < seen.budget[1]);
+test("model chooses from live routes and writes grounded explanations",async()=>{
+  const {env,seen}=fakeEnv();
+  const out=await (await worker.fetch(searchRequest(),env)).json();
+  assert.equal(out.intent,"youth_housing");
+  assert.equal(out.reply.evidenceId,row.id);
+  assert.equal(out.items[0].guidance.step.line,guide.nextStep);
+  assert.equal(out.items[0].guidance.why.quote,guide.whyQuote);
+  assert.deepEqual(seen.llm.map(x=>x.model),[MODEL,MODEL]);
+  assert.deepEqual(seen.budget,seen.llm.map(x=>estimatedCost(x.model,x.input)));
+  assert.deepEqual(seen.settled,[165,165]);
+  for (const call of seen.llm) {
+    assert.equal(call.url,"https://api.openai.com/v1/responses");
+    assert.equal(call.auth,"Bearer fixture-only");
+    assert.equal(call.redirect,"manual");
+    assert.equal(call.input.store,false);
+    assert.equal(call.input.text.format.strict,true);
+    assert.equal(call.input.text.format.type,"json_schema");
+    assert.ok(!JSON.stringify(call.input).includes("fixture-only"));
+  }
+  assert.ok(!JSON.stringify(seen.search).includes("fixture-only"));
+  const [a,b]=seen.llm.map(x=>JSON.parse(x.input.input));
+  assert.deepEqual(a.criteria,capabilities.criteria);
+  assert.deepEqual(a.concepts,capabilities.concepts);
+  assert.equal(a.question,b.question);
+  assert.equal(b.candidates[0].evidence.method,row.evidence.method);
+});
+test("model search expressions and context reach the gateway without client classification",async()=>{
+  const {env,seen}=fakeEnv({decision:{...plan,intent:"general",continues:true,area:"광양시",keywords:["수능","대학수학능력시험"]}});
+  const out=await (await worker.fetch(searchRequest({question:"광양시예요",previousQuestion:"시험 끝난 학생 혜택 010-1234-5678"}),env)).json();
+  assert.deepEqual(JSON.parse(seen.search[0].decision).phrases,["수능","대학수학능력시험"]);
+  assert.equal(seen.search[0].area,"광양시");
+  assert.equal(out.context,"시험 끝난 학생 혜택 [연락처]");
+  assert.ok(!JSON.stringify(seen.llm).includes("010-1234"));
+});
+test("retain model-selected event and audience separately through an area follow-up",async()=>{
+  const {env}=fakeEnv({decision:{...plan,intent:"general",eventName:"전국체전",keywords:["선수"],continues:true}});
+  const q="전국체전 마친 선수에게 주는 혜택";
+  const first=await lookupPlan(env,q,"","");
+  assert.deepEqual(JSON.parse(first.decision).phrases,["전국체전","선수"]);
+  const second=await lookupPlan(env,"송파구예요","","","",q,["전국체전","선수"]);
+  assert.deepEqual(JSON.parse(second.decision).phrases,["전국체전","선수"]);
+  const unrelated=await lookupPlan(env,"선수 혜택","","");
+  assert.deepEqual(JSON.parse(unrelated.decision).phrases,["선수"]);
+});
+test("an arbitrary server concept is forwarded and an unadvertised one is rejected",async()=>{
+  for(const key of ["purpose/school","invented"]){
+    const {env}=fakeEnv({decision:{...plan,intent:"general",concepts:[key]}});
+    const result=await lookupPlan(env,"학비", "", "");
+    if(key==="invented")assert.equal(result,null);
+    else assert.deepEqual(JSON.parse(result.decision).concepts,[key]);
+  }
+});
+test("exact titles must appear in the request",async()=>{
+  const {env}=fakeEnv({decision:{...plan,intent:"exact_title",title:"첫만남이용권"}});
+  assert.equal((await lookupPlan(env,"첫만남이용권 신청", "", "")).question,"첫만남이용권");
+  assert.equal(await lookupPlan(env,"육아 지원금", "", ""),null);
+});
+test("LLM can reject the whole set and ask one relevant question",async()=>{
+  const {env}=fakeEnv({response:{cards:[],followUp:"어떤 시험을 준비하셨나요?"}});
+  const result=await (await worker.fetch(searchRequest(),env)).json();
+  assert.deepEqual(result.items,[]);
+  assert.equal(result.followUp,"어떤 시험을 준비하셨나요?");
+});
+test("bad citations, unsupported amounts and unknown IDs cannot become guidance",async()=>{
+  const {env}=fakeEnv({response:{cards:[{...guide,id:"WLF99999999"},{...guide,why:"매월 50만원을 드려요.",stepQuote:"신청서는 온라인 제출"}]}});
+  const result=await (await worker.fetch(searchRequest(),env)).json();
+  assert.deepEqual(result.items,[row]);
+  assert.ok(!result.reply);
+});
+test("exhausted budget and capability failure are visibly marked as source-only",async()=>{
+  for(const block of [true,false]){
+    const {env,seen}=fakeEnv({block});
+    const fetch=env.WELFARE.fetch;
+    if(!block)env.WELFARE.fetch=(url,req)=>url.endsWith("capabilities")?new Response(null,{status:503}):fetch(url,req);
+    const out=await (await worker.fetch(searchRequest(),env)).json();
+    assert.equal(out.answerMode,"source");
+    assert.equal(seen.search[0].intent,"general");
+    assert.deepEqual(JSON.parse(seen.search[0].decision).phrases,[seen.search[0].question]);
+    assert.deepEqual(out.items,[row]);
+    assert.equal(seen.llm.length,0);
+  }
 });
 
-test("exhausted AI budget still returns SPARQL results", async () => {
-  const {env, seen} = fakeEnv({block: true});
-  const response = await worker.fetch(searchRequest(), env);
-  assert.deepEqual((await response.json()).items, [row]);
-  assert.equal(seen.llm.length, 0);
-  assert.equal(seen.search[0].intent, undefined);
+test("key absence, rejection, or incomplete response prevents generated advice and credential leaks",async()=>{
+  for (const settings of [{status:302},{status:401},{status:429},{incomplete:true},{}]){
+    const {env,seen}=fakeEnv(settings);
+    if(!Object.keys(settings).length) delete env.OPENAI_API_KEY;
+    const result=await (await worker.fetch(searchRequest(),env)).json();
+    assert.equal(result.answerMode,"source");
+    assert.ok(!JSON.stringify(result).includes("private-provider-error"));
+    assert.ok(!JSON.stringify(result).includes("fixture-only"));
+    if (settings.status) assert.deepEqual(seen.settled,[0]);
+    if (!env.OPENAI_API_KEY) assert.equal(seen.llm.length,0);
+  }
 });
-
-test("a child's age and raising context still route to childcare with no AI budget", async () => {
-  const {env, seen} = fakeEnv({block: true});
-  const question = "동천동에서 5살 아이 키워요";
-  env.WELFARE.fetch = async (url, req) => {
-    if (new URL(url).pathname === "/capabilities") return Response.json(capabilities);
-    const input = JSON.parse(req.body);
-    seen.search.push(input);
-    return Response.json({items: [row], location: input.area ? {label: "경기도 용인시"} : {unresolved: "동천동"},
-      intent: input.intent, childAge: 5});
-  };
-  const first = await (await worker.fetch(searchRequest({question}), env)).json();
-  assert.equal(first.intent, "childcare");
-  assert.equal(first.childAge, 5);
-  assert.deepEqual(first.location, {unresolved: "동천동"});
-  const second = await (await worker.fetch(searchRequest({
-    question, area: "용인시 수지구예요", previousChildcare: true, previousChildAge: 5,
-  }), env)).json();
-  assert.equal(seen.search[1].question, question);
-  assert.equal(seen.search[1].area, "용인시 수지구예요");
-  assert.equal(second.childAge, 5);
-  assert.equal(second.location.label, "경기도 용인시");
-});
-
-test("the gateway can advertise a new search route without a Worker change", async () => {
-  const {env, seen} = fakeEnv();
-  const fetch = env.WELFARE.fetch;
-  const criteria = {...capabilities.criteria, employment: "취업·구직 지원 검색"};
-  env.WELFARE.fetch = (url, req) => new URL(url).pathname === "/capabilities"
-    ? Response.json({...capabilities, criteria}) : fetch(url, req);
-  env.AI.run = async (model, input) => {
-    if (model !== CLASSIFIER) return null;
-    assert.deepEqual(input.questions.route.criteria, criteria);
-    return {answers: {kind: {choice: "topic"}, route: {choice: "employment"}}};
-  };
-  const response = await worker.fetch(searchRequest({question: "구직 지원 받을 수 있나요?"}), env);
-  assert.equal(response.status, 200);
-  assert.equal(seen.search[0].intent, "employment");
-});
-
-test("unavailable capability metadata keeps the gateway fallback available", async () => {
-  const {env, seen} = fakeEnv();
-  const fetch = env.WELFARE.fetch;
-  env.WELFARE.fetch = (url, req) => new URL(url).pathname === "/capabilities"
-    ? new Response(null, {status: 503}) : fetch(url, req);
-  const response = await worker.fetch(searchRequest(), env);
-  assert.equal(response.status, 200);
-  assert.deepEqual((await response.json()).items, [row]);
-  assert.equal(seen.llm.length, 0);
-  assert.equal(seen.search[0].intent, undefined);
-});
-
-test("unsupported choices fall back and explicitly named benefit titles still work", async () => {
-  const {env} = fakeEnv();
-  const question = "용인시에서 영유아보육료 지원 신청 방법 알려주세요";
-  env.AI.run = async () => ({answers: {kind: {choice:"topic"}, route: {choice: "unregistered"}}});
-  assert.equal(await lookupPlan(env, question, "용인시", ""), null);
-  env.AI.run = async model => model === CLASSIFIER ? {answers: {kind: {choice:"named_policy"}, route: {choice: "childcare"}}}
-    : {response: {title: "영유아보육료 지원", area: "용인시"}};
-  assert.deepEqual(await lookupPlan(env, question, "", ""), {
-    question: "영유아보육료 지원", intent: "exact_title", area: "용인시", prior_area: "",
-  });
-});
-
-test("an unconfirmed official title uses the advertised topic search", async () => {
-  const {env} = fakeEnv();
-  env.AI.run = async model => model === CLASSIFIER
-    ? {answers: {kind: {choice: "named_policy"}, route: {choice: "childcare"}}}
-    : {response: {title: "", area: ""}};
-  assert.equal((await lookupPlan(env, "육아 지원금", "", "")).intent, "childcare");
-});
-
-test("generic greetings fall through even if a welfare route has the highest probability", async () => {
-  const {env} = fakeEnv();
-  env.AI.run = async () => ({answers: {kind: {choice:"other"}, route: {choice:"childcare"}}});
-  assert.equal(await lookupPlan(env, "안녕하세요.", "", ""), null);
-});
-
-test("reply citing a policy absent from the results is discarded", async () => {
-  const {env} = fakeEnv({invented: true});
-  const response = await worker.fetch(searchRequest(), env);
-  assert.equal((await response.json()).reply, null);
-});
-
-test("only numbers already in a cited program's official title may appear in the reply", async () => {
-  const {env} = fakeEnv();
-  const title = "유아학비 지원(3~5세 누리과정 지원)";
-  const lead = title + "의 지원 대상을 확인해 보세요.";
-  const run = msg => async () => ({response: {lead: msg, evidenceId: row.id}});
-  const items = [{...row, title}];
-  env.AI.run = run(lead);
-  assert.deepEqual(await naturalReply(env, "childcare", items), {lead, evidenceId: row.id});
-  env.AI.run = run(lead + " 2027년부터 받을 수 있습니다.");
-  assert.equal(await naturalReply(env, "childcare", items), null);
-});
-
-test("concurrent reservations can use the free allocation and only the configured overage", async () => {
+test("concurrent reservations cannot exceed the configured paid daily limit", async () => {
   const day = new Date().toISOString().slice(0, 10);
   let current = {day, used: 110700};
   let pending = Promise.resolve();
@@ -183,7 +166,7 @@ test("concurrent reservations can use the free allocation and only the configure
     pending = operation;
     return operation;
   }};
-  const budget = new AIBudget({storage}, {AI_DAILY_OVERAGE_MICRODOLLARS: "1000"});
+  const budget = new AIBudget({storage}, {OPENAI_DAILY_LIMIT_MICRODOLLARS: "111000"});
   const request = () => new Request("https://internal/reserve", {method: "POST", body: "250"});
   const responses = await Promise.all([budget.fetch(request()), budget.fetch(request())]);
   assert.deepEqual(responses.map(response => response.status), [204, 429]);

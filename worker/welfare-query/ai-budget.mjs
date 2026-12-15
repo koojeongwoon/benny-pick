@@ -1,12 +1,7 @@
-// Workers AI includes 10,000 neurons/day at 11 microdollars per neuron.
-const FREE_DAILY_MICRODOLLARS = 110_000;
-
+// This is a paid API budget. No Workers AI free allowance applies.
 function dailyLimit(env) {
-  const overage = Number(env.AI_DAILY_OVERAGE_MICRODOLLARS);
-  return Number.isSafeInteger(overage) && overage >= 0 &&
-    Number.isSafeInteger(FREE_DAILY_MICRODOLLARS + overage)
-    ? FREE_DAILY_MICRODOLLARS + overage
-    : 0;
+  const limit = Number(env.OPENAI_DAILY_LIMIT_MICRODOLLARS);
+  return Number.isSafeInteger(limit) && limit > 0 ? limit : 0;
 }
 
 export class AIBudget {
@@ -49,8 +44,7 @@ export class AIBudget {
 }
 
 const rates = new Map([
-  ["@cf/cloudflare/clef-flash", {input: .038, output: 0}],
-  ["@cf/openai/gpt-oss-120b", {input: .35, output: .75}],
+  ["gpt-5.4-mini", {input: .75, output: 4.50}],
 ]);
 
 export function estimatedCost(model, input) {
@@ -59,7 +53,7 @@ export function estimatedCost(model, input) {
   // Rates in USD per million tokens are also microdollars per token.
   // Reserve UTF-8 bytes plus room for provider formatting, and the full output cap.
   const inputBound = new TextEncoder().encode(JSON.stringify(input)).length + 768;
-  return Math.ceil(inputBound * rate.input + (input.max_tokens ?? 0) * rate.output);
+  return Math.ceil(inputBound * rate.input + (input.max_output_tokens ?? 0) * rate.output);
 }
 
 export async function reserveAI(env, model, input) {
@@ -67,7 +61,7 @@ export async function reserveAI(env, model, input) {
   const cost = estimatedCost(model, input);
   if (!Number.isSafeInteger(cost) || cost <= 0) return null;
   try {
-    const object = env.AI_BUDGET.get(env.AI_BUDGET.idFromName("beta-search"));
+    const object = env.AI_BUDGET.get(env.AI_BUDGET.idFromName("beta-search-openai"));
     const response = await object.fetch("https://internal/reserve", {method: "POST", body: String(cost)});
     const day = response.headers.get("X-Budget-Day");
     return response.status === 204 && day ? {object, day, cost} : null;
@@ -76,13 +70,13 @@ export async function reserveAI(env, model, input) {
   }
 }
 
-export async function settleAI(reservation, model, usage) {
+export async function settleAI(reservation, model, usage, rejected = false) {
   const input = usage?.prompt_tokens ?? usage?.input_tokens;
   const output = usage?.completion_tokens ?? usage?.output_tokens;
   const rate = rates.get(model);
-  if (!Number.isSafeInteger(input) || input <= 0 ||
-      (rate.output && (!Number.isSafeInteger(output) || output < 0))) return;
-  const actual = Math.ceil(input * rate.input + (rate.output ? output * rate.output : 0));
+  if (!rejected && (!Number.isSafeInteger(input) || input <= 0 ||
+      !Number.isSafeInteger(output) || output < 0)) return;
+  const actual = rejected ? 0 : Math.ceil(input * rate.input + (rate.output ? output * rate.output : 0));
   try {
     await reservation.object.fetch("https://internal/settle", {
       method: "POST",
