@@ -1,76 +1,61 @@
 // @vitest-environment node
-import { describe, test, expect, vi } from "vitest";
-import { setup, createPage } from "@nuxt/test-utils/e2e";
+import { describe, expect, test } from "vitest";
+import { createPage, setup, url } from "@nuxt/test-utils/e2e";
 
-describe("User Story 1 & 2: Benefit Lookup Flow", async () => {
-  vi.setConfig({ testTimeout: 30000 });
+describe("베니픽 공개 홈", async () => {
   await setup({
-    server: false, // Use existing server
-    browser: true,
     rootDir: ".",
+    host: process.env.TEST_BASE_URL,
+    browser: true,
+    browserOptions: {
+      type: "chromium",
+      launch: { channel: process.env.CHROME_CHANNEL },
+    },
   });
 
-  test("Complete Flow: Landing -> Chat -> Result", async () => {
-    const page = await createPage();
-    const baseURL = "http://localhost:3000";
-
-    // 1. Landing Page
-    await page.goto(baseURL + "/", { waitUntil: "networkidle" });
-    expect(await page.textContent("h1")).toContain("놓치고 있는 정부 지원금");
-
-    // Click CTA
-    await page.click('button:has-text("내 숨은 돈 조회하기")');
-
-    // 2. Chat Page
-    await page.waitForURL("**/chat");
-    expect(await page.url()).toContain("/chat");
-
-    // Wait for initial message
-    await page.waitForSelector(".bg-white.text-gray-800"); // Assistant bubble
-
-    // Type query
-    await page.fill('input[type="text"]', "28살 서울 월세");
-    await page.keyboard.press("Enter");
-
-    // Wait for user message to appear (confirm send)
-    await page.waitForSelector(".bg-primary.text-white", { state: "visible" });
-
-    // Wait for response
-    // The response should contain "청년월세 특별지원"
-    // Wait for response bubble (AI message + Action message)
-    await page.waitForFunction(
-      () => {
-        // Note: If you encounter "Property 'toBeVisible' does not exist", use await locator.waitFor({ state: 'visible' }) instead.
-        return document.querySelectorAll(".bg-white.text-gray-800").length >= 3;
-      },
-      null,
-      { timeout: 20000 }
-    );
-
-    const assistantMsgs = page.locator(".bg-white.text-gray-800");
-
-    // Check the AI response (2nd message, index 1)
-    const aiMsg = await assistantMsgs.nth(1).textContent();
-    console.log("AI Response:", aiMsg);
-    expect(aiMsg).toContain("청년");
-
-    // Verify "View Report" button
-    const viewReportBtn = page.locator('button:has-text("결과 리포트 보기")');
-    await viewReportBtn.waitFor({ state: "visible" });
-
-    // 3. Result Page
-    await viewReportBtn.click();
-    await page.waitForURL("**/result");
-
-    // Verify Result Content
-    expect(await page.textContent("h1")).toContain("Benny Pick");
-    expect(await page.textContent("h3")).toContain("맞춤 혜택 리스트");
-
-    // Verify Card
-    expect(await page.textContent("body")).toContain("청년월세 특별지원");
-
-    // Verify Amount (should be formatted)
-    const amount = await page.textContent(".text-3xl.font-bold.text-gray-900");
-    expect(amount).toMatch(/[0-9,]+원/);
+  test.each([
+    "/beta", "/beta/", "/login", "/register", "/onboarding",
+    "/dashboard", "/chat", "/result", "/policy/123",
+  ])("%s 북마크를 홈으로 연결한다", async (path) => {
+    const response = await fetch(url(path), { redirect: "manual" });
+    expect([301, 302, 307, 308]).toContain(response.status);
+    expect(new URL(response.headers.get("location")!, response.url).href).toBe(url("/"));
   });
+
+  test.each([375, 1280])("너비 %i에서 계정 없이 조회하고 새 대화를 연다", async (width) => {
+    const page = await createPage(undefined, { viewport: { width, height: 812 } });
+    const requests: string[] = [];
+    await page.route("**/api/**", async (route) => {
+      const path = new URL(route.request().url()).pathname;
+      requests.push(path);
+      if (path === "/api/beta/search") {
+        return route.fulfill({ json: { items: [{
+          id: "WLF00000001", source: "central", title: "테스트 주거 지원",
+          evidence: { benefit: "월세 일부를 지원합니다." },
+        }] } });
+      }
+      if (path === "/api/beta/detail") {
+        return route.fulfill({ json: { target: "테스트 대상", criteria: "", facts: [] } });
+      }
+      await route.abort();
+    });
+
+    try {
+      await page.goto(url("/"), { waitUntil: "hydration" });
+      expect(await page.locator("body").innerText()).not.toMatch(/베타|로그인|회원가입/);
+      expect(await page.getByLabel("메시지").isVisible()).toBe(true);
+      await page.getByLabel("메시지").fill("주거 지원이 궁금해요");
+      await page.getByRole("button", { name: "보내기" }).click();
+      await page.getByRole("heading", { name: "테스트 주거 지원" }).waitFor();
+      await page.getByText("지원 조건 자세히 보기").click();
+      await page.getByText("테스트 대상").waitFor();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      await page.getByRole("button", { name: "새 대화" }).click();
+      expect(await page.locator("article").count()).toBe(0);
+      expect(await page.getByLabel("메시지").inputValue()).toBe("");
+      expect(requests).toEqual(["/api/beta/search", "/api/beta/detail"]);
+    } finally {
+      await page.close();
+    }
+  }, 30000);
 });
