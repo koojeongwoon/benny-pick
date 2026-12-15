@@ -30,7 +30,7 @@ function searchRequest(input = {question: "스물셋인데 자취방 구하는 �
   });
 }
 
-const plan = {intent:"youth_housing", continues:false, keywords:[], concepts:[], title:"",area:"",childAge:-1,clarify:""};
+const plan = {eventName:"",intent:"youth_housing", continues:false, keywords:[], concepts:[], title:"",area:"",childAge:-1,clarify:""};
 const guide = {id:row.id,why:"기존주택을 전세로 빌려 주는 사업이에요.",whyQuote:"기존주택 전세임대 지원",
   nextStep:"주민센터에 신청서를 언제까지 내야 하나요?",stepQuote:"주민센터에 신청서 제출"};
 function fakeEnv({block=false, status=200, incomplete=false, decision=plan, response={cards:[guide],lead:"전세임대 지원을 확인해 보세요.",leadQuote:guide.whyQuote,followUp:""}}={}) {
@@ -95,6 +95,16 @@ test("model search expressions and context reach the gateway without client clas
   assert.equal(seen.search[0].area,"광양시");
   assert.equal(out.context,"시험 끝난 학생 혜택 [연락처]");
   assert.ok(!JSON.stringify(seen.llm).includes("010-1234"));
+});
+test("retain model-selected event and audience separately through an area follow-up",async()=>{
+  const {env}=fakeEnv({decision:{...plan,intent:"general",eventName:"전국체전",keywords:["선수"],continues:true}});
+  const q="전국체전 마친 선수에게 주는 혜택";
+  const first=await lookupPlan(env,q,"","");
+  assert.deepEqual(JSON.parse(first.decision).phrases,["전국체전","선수"]);
+  const second=await lookupPlan(env,"송파구예요","","","",q,["전국체전","선수"]);
+  assert.deepEqual(JSON.parse(second.decision).phrases,["전국체전","선수"]);
+  const unrelated=await lookupPlan(env,"선수 혜택","","");
+  assert.deepEqual(JSON.parse(unrelated.decision).phrases,["선수"]);
 });
 test("an arbitrary server concept is forwarded and an unadvertised one is rejected",async()=>{
   for(const key of ["purpose/school","invented"]){
