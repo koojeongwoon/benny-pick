@@ -14,21 +14,29 @@ async function structured(env, system, input, schema, tokens) {
     text: {format: {type: "json_schema", name, strict: true, schema}},
     max_output_tokens: tokens,
   };
+  // Construct before reserving any budget. workerd supports manual or follow only.
+  let request;
+  try {
+    request = new Request(RESPONSES_URL, {
+      method: "POST", redirect: "manual", signal: AbortSignal.timeout(tokens > 1000 ? 20000 : 12000),
+      headers: {"Content-Type":"application/json", Authorization:"Bearer " + env.OPENAI_API_KEY.trim()},
+      body: JSON.stringify(body),
+    });
+  } catch {
+    console.warn("openai", name, "invalid request");
+    return null;
+  }
   const reservation = await reserveAI(env, MODEL, body);
   if (!reservation) {
     console.warn("openai", name, "budget unavailable");
     return null;
   }
   try {
-    const response = await fetch(RESPONSES_URL, {
-      method: "POST", redirect: "error", signal: AbortSignal.timeout(tokens > 1000 ? 20000 : 12000),
-      headers: {"Content-Type":"application/json", Authorization:"Bearer " + env.OPENAI_API_KEY},
-      body: JSON.stringify(body),
-    });
+    const response = await fetch(request);
     if (!response.ok) {
       console.warn("openai", name, response.status);
       // Rejected requests have no completion. Keep the reservation on ambiguous failures.
-      if ([400,401,403,404,422,429].includes(response.status)) await settleAI(reservation, MODEL, null, true);
+      if ((response.status >= 300 && response.status < 400) || [400,401,403,404,422,429].includes(response.status)) await settleAI(reservation, MODEL, null, true);
       return null;
     }
     const result = await response.json();

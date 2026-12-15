@@ -35,9 +35,9 @@ const guide = {id:row.id,why:"기존주택을 전세로 빌려 주는 사업이�
   nextStep:"주민센터에 신청서를 언제까지 내야 하나요?",stepQuote:"주민센터에 신청서 제출"};
 function fakeEnv({block=false, status=200, incomplete=false, decision=plan, response={cards:[guide],lead:"전세임대 지원을 확인해 보세요.",leadQuote:guide.whyQuote,followUp:""}}={}) {
   const seen={llm:[],search:[],budget:[],settled:[]};
-  mock.method(globalThis, "fetch", async (url,req) => {
-    const input=JSON.parse(req.body);
-    seen.llm.push({model:input.model,input,url,redirect:req.redirect,auth:req.headers.Authorization});
+  mock.method(globalThis, "fetch", async (req) => {
+    const url=req.url, input=await req.json();
+    seen.llm.push({model:input.model,input,url,redirect:req.redirect,auth:req.headers.get("Authorization")});
     if (status!==200) return Response.json({error:"private-provider-error"},{status});
     const answer=input.text.format.schema.properties.intent?decision:response;
     return Response.json({
@@ -75,7 +75,7 @@ test("model chooses from live routes and writes grounded explanations",async()=>
   for (const call of seen.llm) {
     assert.equal(call.url,"https://api.openai.com/v1/responses");
     assert.equal(call.auth,"Bearer fixture-only");
-    assert.equal(call.redirect,"error");
+    assert.equal(call.redirect,"manual");
     assert.equal(call.input.store,false);
     assert.equal(call.input.text.format.strict,true);
     assert.equal(call.input.text.format.type,"json_schema");
@@ -136,7 +136,7 @@ test("exhausted budget and capability failure are visibly marked as source-only"
 });
 
 test("key absence, rejection, or incomplete response prevents generated advice and credential leaks",async()=>{
-  for (const settings of [{status:401},{status:429},{incomplete:true},{}]){
+  for (const settings of [{status:302},{status:401},{status:429},{incomplete:true},{}]){
     const {env,seen}=fakeEnv(settings);
     if(!Object.keys(settings).length) delete env.OPENAI_API_KEY;
     const result=await (await worker.fetch(searchRequest(),env)).json();
