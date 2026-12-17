@@ -1,4 +1,7 @@
 {
+  "overrides": {
+    "vite": "7.3.8"
+  },
   "name": "benny-pick",
   "type": "module",
   "private": true,
