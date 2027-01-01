@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { assess, benefitGuidance, interpret, type CardEvidence, type BenefitGuidance, type Check, type Profile, type Screen, type Prompt } from '~/utils/benefitChat';
 import { youthHousingGuide } from '~/utils/policyText';
-import type { LookupTrace } from '~/utils/lookupTrace';
+import type { LookupTrace, RetrievalPlan } from '~/utils/lookupTrace';
 import { currentIntake, noticePlatform } from '../../worker/welfare-query/intake.mjs';
 import { applicationFields, sameIntake, agencyName, areaName, bokjiroUrl, governmentUrl, intakeTitle, intakeText,
   noticeUrl, providerName, officialSearch, type ApplicationInfo, type Intake, type PolicySource, type GovernmentNotice } from '~/utils/policySources';
@@ -9,7 +9,7 @@ import { applicationCalendar, saveCalendar } from '~/utils/applicationCalendar';
 type Policy=CardEvidence & PolicySource & Intake & {title:string;checked:string;priority:string;trace?:LookupTrace};
 type Detail=Intake & ApplicationInfo & {id?:string;title?:string;url?:string;checked:string;target:string;criteria:string;benefit?:string;method?:string;agency?:string;gov24?:GovernmentNotice;facts:{scope:string;quote:string;effect:string}[];screening?:Screen|null};
 type Place={label?:string;city?:string;province?:string;choices?:string[];unresolved?:string};
-type Search={keywords?:string[];answerMode?:'source'|'model';context?:string;followUp?:string;items:Policy[];location?:Place|null;intent?:string;childAge?:number|null;reply?:{lead:string;evidenceId:string}|null};
+type Search={retrieval?:RetrievalPlan;keywords?:string[];answerMode?:'source'|'model';context?:string;followUp?:string;items:Policy[];location?:Place|null;intent?:string;childAge?:number|null;reply?:{lead:string;evidenceId:string}|null};
 type Result={p:Policy;check?:Check;guidance:BenefitGuidance;youthHousing:boolean};
 type Line={who:'user'|'bot';text:string;policy?:Policy;lookup?:ReturnType<typeof officialSearch>;widen?:string}|{who:'results';question:string;rows:Result[];excluded:{p:Policy;check?:Check}[]};
 useHead({title:'베니픽 | 우리 집 복지 찾기',htmlAttrs:{lang:'ko'}});
@@ -202,7 +202,8 @@ async function search(question:string,area='',previous=''){
     ? {...(result.context?profile.value:{}), ...interpret(question,asked.value?.field,true),grandparent:true}
     : {};
   location.value=result.location??(area?location.value:null);
-  items.value=result.items;
+  items.value=result.items.map(p=>p.trace && result.retrieval
+    ? {...p,trace:{...p.trace,retrieval:result.retrieval}} : p);
   refreshIntake();
   // Earlier cards stay expanded. The two source IDs and timestamps are part of the cache key.
   const reported=items.value.filter(p=>profile.value.grandparent&&(p.id==='WLF00001068'&&p.source==='central'||p.id==='WLF00002009'&&p.source==='regional'));
@@ -216,9 +217,9 @@ async function search(question:string,area='',previous=''){
     else bot('사업 안내 원문을 보여드려요.');
   }
   if(!items.value.length && !result.followUp && !location.value?.unresolved && !location.value?.choices?.length){
-    const platform=noticePlatform(question);
+    const platform=noticePlatform(question) ?? (result.retrieval?.operation==='notices' && result.context ? noticePlatform(result.context) : null);
     const lookup=officialSearch(platform,question);
-    const all=question.replace(/(?:신청|접수)\s*중(?!지|단|복)(?:인|만)?|(?:오늘|지금\s*바로|당장)\s*(?:신청|접수)\s*가능(?:한)?/g,' ').trim();
+    const all=question.replace(/(?:신청|접수)\s*중(?!지|단|복)(?:인|만)?|(?:오늘|지금\s*(?:바로|당장)|당장)\s*(?:신청|접수)\s*가능(?:한)?/g,' ').trim();
     const widen=all!==question.trim() && all.length>=2 ? all : undefined;
     messages.value.push({who:'bot',text:widen ? '지금 접수 중으로 확인된 결과가 없어요. 앞으로 열릴 공고도 함께 찾아볼 수 있어요.'
       : lookup ? '이 조건에 맞는 공고를 베니픽에서 찾지 못했어요. 공식 사이트에서 더 찾아볼 수 있어요.'
@@ -289,7 +290,7 @@ async function send(input=draft.value){
                 <section v-if="p.intakeBasis!=='standing'" class="intake-period">
                   <h3>{{ p.status==='upcoming'?'다음 접수 일정':p.intakeBasis==='event'?'신청 기한을 확인하세요':'신청 기간' }}</h3>
                   <p>{{ intakeText(p) }}</p>
-                  <small v-if="/매년|공고\s*시/.test(p.period)">기관이 안내한 모집 시기예요. 해당 연도 공고에서 정확한 날짜를 확인하세요.</small>
+                  <small v-if="/매년|매월|매달|공고\s*시/.test(p.period)">기관이 안내한 모집 시기예요. 이번 회차의 정확한 날짜는 공고에서 확인하세요.</small>
                   <small v-else-if="p.intakeBasis==='verify' && p.status!=='upcoming'">{{ intakeTitle(p)==='접수 종료일 확인' ? '종료일이 명시되지 않았어요. 신청 전에 접수 여부를 확인하세요.' : '신청 전 실제 접수 여부와 잔여 수량·예산을 확인하세요.' }}</small>
                   <small v-else-if="p.status==='upcoming' && /예정|잠정/.test(p.period)">세부 일정은 확정 공고를 확인하세요.</small>
                   <button class="calendar" v-if="p.source!=='lh' && applicationCalendar(p)" @click="saveCalendar(p)">시작일을 캘린더에 저장</button>

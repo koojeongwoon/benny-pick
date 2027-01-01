@@ -15,7 +15,7 @@ export const intakeLabel = {
 
 export function intakeTitle(row: Intake) {
   if (row.status === 'upcoming') return '접수 예정';
-  if (row.intakeBasis === 'verify' && /매년|예정|공고\s*시/.test(row.period)) return '접수 일정 확인';
+  if (row.intakeBasis === 'verify' && /매년|매월|매달|예정|공고\s*시/.test(row.period)) return '접수 일정 확인';
   if (row.intakeBasis === 'verify' && /(?:~|부터)\s*$/.test(row.period)) return '접수 종료일 확인';
   return intakeLabel[row.intakeBasis];
 }

@@ -150,6 +150,7 @@ describe("현재와 앞으로 접수하는 공고", () => {
     }
     const check={...lh,intakeBasis:"verify" as const,status:"conditional" as const,validUntil:startsAt+10};
     expect(intakeTitle(check)).toBe("일정·잔여 확인");
+    expect(intakeTitle({...check,period:"매월 10일부터 말일"})).toBe("접수 일정 확인");
     expect(currentIntake(check,startsAt)).toBe(true);
     expect(currentIntake({...check,status:"open"},startsAt)).toBe(false);
   });

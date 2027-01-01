@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { noticeNames } from '~/utils/policySources';
-import { lookupEvidence, lookupPointLabels, type LookupTrace } from '~/utils/lookupTrace';
+import { lookupEvidence, lookupOperations, lookupPointLabels, type LookupTrace } from '~/utils/lookupTrace';
 
 defineProps<{
   trace: LookupTrace;
@@ -19,6 +19,17 @@ defineProps<{
     <div class="trace-body">
       <p class="trace-meta">{{ trace.source ? noticeNames[trace.source] : '복지로' }}
         <code>{{ trace.source==='gov24' ? governmentId : policyId }}</code> · 검색 점수 {{ priority }}점</p>
+      <section v-if="trace.retrieval">
+        <h3>어떻게 찾았나요?</h3>
+        <p v-if="trace.retrieval.by==='identifier'">입력한 공고번호로 직접 조회했어요.</p>
+        <p v-else-if="trace.retrieval.by==='literal'">AI 해석 없이 입력한 문구로 조회했어요.</p>
+        <p v-else-if="trace.retrieval.requested==='notices'">지정한 출처에서 AI가 검색 조건을 골랐어요.</p>
+        <p v-else-if="trace.retrieval.requested">AI가 선택한 방식 · {{ lookupOperations[trace.retrieval.requested] }}</p>
+        <p v-else>AI가 질문에서 검색 조건을 골랐어요.</p>
+        <p>실제 조회 방식 · {{ lookupOperations[trace.retrieval.operation] }}</p>
+        <p v-if="trace.retrieval.keywordMode">검색어 조건 · {{ trace.retrieval.keywordMode==='all' ? '모두 일치' : '하나 이상 일치' }}</p>
+        <p v-if="trace.retrieval.conceptLabels?.length">검색에 쓴 분류 · {{ trace.retrieval.conceptLabels.join(' / ') }}</p>
+      </section>
       <section v-if="grouped">
         <h3>두 출처를 함께 보여주는 이유</h3>
         <p>지역과 소관기관이 같고 사업명과 지원 내용이 비슷해 한 사업으로 묶었어요. 신청 전 두 곳의 최신 안내를 확인해 주세요.</p>
@@ -31,7 +42,7 @@ defineProps<{
       </ul>
 
       <section v-if="trace.matches.length">
-        <h3>검색어가 걸린 곳</h3>
+        <h3>일치한 원문과 분류</h3>
         <div v-for="hit in trace.matches" :key="hit.field+'-'+hit.word+'-'+(hit.role||'')" class="trace-step">
           <strong>{{ hit.word }}</strong>
           <p v-if="hit.role">{{ hit.role==='direct'?'직접 지원':'부가 지원' }} · {{ hit.scope }} <code>{{ hit.field }}</code></p>
