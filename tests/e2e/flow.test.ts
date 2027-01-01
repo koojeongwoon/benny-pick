@@ -70,6 +70,36 @@ describe("베니픽 공개 홈", async () => {
     }finally{await page.close();}
   },30000);
 
+  test.each([true,false])("공고 열람 중 정기 수집에서 같은 버전만 유지한다 (일치 %s)", async same => {
+    const page=await createPage(undefined,{viewport:{width:375,height:812}});
+    const now=Math.floor(Date.now()/1000);
+    const row={...live,id:"0000061230",source:"lh",noticeRevision:"a".repeat(64),title:"시흥거모 주택",
+      status:"upcoming",intakeBasis:"dated",period:"2027.01.04 10:00 ~ 17:00",validUntil:now+600,
+      checked:new Date((now-2400)*1000).toISOString(),startsAt:now+7200,sessionCount:1,
+      url:"https://apply.lh.or.kr/lhapply/apply/wt/wrtanc/selectWrtancInfo.do?panId=0000061230&ccrCnntSysDsCd=02&uppAisTpCd=05&aisTpCd=05&mi=1027"};
+    let searches=0,details=0;
+    await page.route("**/api/beta/**",route=>{
+      if(route.request().url().endsWith("/search")){
+        searches++;
+        return route.fulfill({json:{items:[row],answerMode:"source"}});
+      }
+      details++;
+      return route.fulfill({json:{...row,checked:new Date(now*1000).toISOString(),validUntil:now+2400,
+        noticeRevision:same?row.noticeRevision:"b".repeat(64),target:"",criteria:"",facts:[],
+        sessions:[{start:row.startsAt,until:row.startsAt+25200,group:"일반공급",period:row.period,method:"인터넷"}]}});
+    });
+    try{
+      await page.goto(url("/"),{waitUntil:"hydration"});
+      await page.getByLabel("메시지").fill("시흥 LH 공고");
+      await page.getByRole("button",{name:"보내기"}).click();
+      await page.getByText("유형별 일정 1건 보기").click();
+      await page.getByText(same?"일반공급":"다시 검색",{exact:true}).waitFor();
+      expect(await page.locator(".plan li").count()).toBe(same?1:0);
+      expect(searches).toBe(1);
+      expect(details).toBe(1);
+    }finally{await page.close();}
+  },30000);
+
   test("온통청년 준비 서류와 공식 신청 기관을 안내하고, 검색 실패 시 공고 목록으로 연결한다",async()=>{
     const page=await createPage(undefined,{viewport:{width:375,height:812}});
     const row={...live,source:"youth",id:"youth-1",title:"취업 활동비",scope:"national",url:"https://www.youthcenter.go.kr/youthPolicy/ythPlcyTotalSearch/ythPlcyDetail/youth-1"};

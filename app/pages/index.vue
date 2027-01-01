@@ -3,11 +3,11 @@ import { assess, benefitGuidance, interpret, type CardEvidence, type BenefitGuid
 import { youthHousingGuide } from '~/utils/policyText';
 import type { LookupTrace, RetrievalPlan } from '~/utils/lookupTrace';
 import { currentIntake, noticePlatform } from '../../worker/welfare-query/intake.mjs';
-import { applicationFields, sameIntake, agencyName, areaName, bokjiroUrl, governmentUrl, intakeTitle, intakeText,
+import { applicationFields, sameEdition, sameIntake, agencyName, areaName, bokjiroUrl, governmentUrl, intakeTitle, intakeText,
   noticeUrl, providerName, officialSearch, type ApplicationInfo, type Intake, type PolicySource, type GovernmentNotice } from '~/utils/policySources';
 import { applicationCalendar, saveCalendar } from '~/utils/applicationCalendar';
 type Policy=CardEvidence & PolicySource & Intake & {title:string;checked:string;priority:string;trace?:LookupTrace};
-type Detail=Intake & ApplicationInfo & {id?:string;title?:string;url?:string;checked:string;target:string;criteria:string;benefit?:string;method?:string;agency?:string;gov24?:GovernmentNotice;facts:{scope:string;quote:string;effect:string}[];screening?:Screen|null};
+type Detail=Intake & ApplicationInfo & {id?:string;source?:string;noticeRevision?:string;title?:string;url?:string;checked:string;target:string;criteria:string;benefit?:string;method?:string;agency?:string;gov24?:GovernmentNotice;facts:{scope:string;quote:string;effect:string}[];screening?:Screen|null};
 type Place={label?:string;city?:string;province?:string;choices?:string[];unresolved?:string};
 type Search={retrieval?:RetrievalPlan;keywords?:string[];answerMode?:'source'|'model';context?:string;followUp?:string;items:Policy[];location?:Place|null;intent?:string;childAge?:number|null;reply?:{lead:string;evidenceId:string}|null};
 type Result={p:Policy;check?:Check;guidance:BenefitGuidance;youthHousing:boolean};
@@ -44,7 +44,7 @@ onMounted(() => {
     viewport.removeEventListener('scroll', fitViewport);
   });
 });
-const key=(p:Policy)=>[p.source,p.id,p.checked,p.startsAt,p.status,p.validUntil,p.gov24?.id,p.gov24?.checked,p.gov24?.validUntil].join('/');
+const key=(p:Policy)=>[p.source,p.id,p.noticeRevision,p.checked,p.startsAt,p.status,p.validUntil,p.gov24?.id,p.gov24?.checked,p.gov24?.validUntil].join('/');
 let expiryTimer:number|undefined;
 const checking=reactive(new Set<string>());
 
@@ -55,10 +55,10 @@ async function recheck(id:string,p:Policy){
   checking.add(id);
   try{
     const d=await $fetch<Detail>('/api/beta/detail',{method:'POST',body:{source:p.source,id:p.id},retry:0,timeout:15000});
-    if(turn!==conversationId || !currentIntake(d) || d.checked!==p.checked ||
+    if(turn!==conversationId || !currentIntake(d) || !sameEdition(p,d) ||
       (d.title && d.title!==p.title) || (p.url && p.url!==d.url)) return;
-    const {period,startsAt,status,validUntil,intakeBasis}=d;
-    const intake={period,startsAt,status,validUntil,intakeBasis};
+    const {period,startsAt,status,validUntil,intakeBasis,checked}=d;
+    const intake={period,startsAt,status,validUntil,intakeBasis,checked};
     function apply(item:Policy){
       if(key(item)!==id) return;
       Object.assign(item,intake);

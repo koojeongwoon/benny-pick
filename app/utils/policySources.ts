@@ -26,9 +26,30 @@ export function applicationFields(raw?: string) {
   return (raw ?? '').replace(/(\S)[ \t]*(?=(?:(?:신청|접수|청구)\s*(?:기한|기간|시기|장소|방법)|구비\s*서류|제출\s*서류|접수처|지급\s*방법)[ \t]*[:：])/g, '$1\n');
 }
 
-export function sameIntake(a: Intake & { checked: string }, b: Intake & { checked: string }) {
-  return a.checked === b.checked && a.period === b.period && a.status === b.status
-    && a.startsAt === b.startsAt && a.intakeBasis === b.intakeBasis && a.validUntil === b.validUntil;
+type Edition = {
+  checked: string;
+  source?: string;
+  noticeRevision?: string;
+  id?: string;
+  title?: string;
+  url?: string;
+};
+
+// A feed can be rechecked without a new graph edition. Older APIs and
+// other sources still need the same timestamp. Never mix notice versions.
+export function sameEdition(a: Edition, b: Edition) {
+  if (a.noticeRevision === undefined && b.noticeRevision === undefined) return a.checked === b.checked;
+  return (a.source === 'lh' || a.source === 'youth') && a.source === b.source
+    && !!a.id && a.id === b.id && !!a.title && a.title === b.title
+    && !!a.url && a.url === b.url && !!noticeUrl({source:a.source, id:a.id, url:a.url})
+    && typeof a.noticeRevision === 'string' && /^[a-f0-9]{64}$/.test(a.noticeRevision)
+    && a.noticeRevision === b.noticeRevision && Date.parse(b.checked) >= Date.parse(a.checked);
+}
+
+export function sameIntake(a: Intake & Edition, b: Intake & Edition) {
+  return sameEdition(a,b) && a.period === b.period && a.status === b.status
+    && a.startsAt === b.startsAt && a.intakeBasis === b.intakeBasis
+    && (a.validUntil === b.validUntil || (a.checked !== b.checked && b.validUntil > a.validUntil));
 }
 
 export function intakeText(row: Intake) {
@@ -60,6 +81,7 @@ export type PolicySource = {
   locationText?: string;
   nextGroup?: string;
   sessionCount?: number;
+  noticeRevision?: string;
   id: string;
   area?: string;
   province?: string;
