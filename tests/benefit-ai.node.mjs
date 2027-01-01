@@ -358,3 +358,31 @@ test("an exact name from context cannot remove a new phase filter",async()=>{
   assert.equal(next.question,"반려식물 보급 접수 예정");
   assert.equal(await lookupPlan(env,"접수 예정","반려식물 보급","","","다른 질문"),null);
 });
+
+test("the catalogue can use explicit axes when the AI reservation fails, without claiming AI routing",async()=>{
+  const {env,seen}=routedEnv({}, {block:true});
+  const fetch=env.WELFARE.fetch;
+  env.WELFARE.fetch=async(url,req)=>{
+    if(url.endsWith("/capabilities"))return fetch(url,req);
+    const body=JSON.parse(req.body);
+    assert.equal(body.fallback,"catalogue");
+    return Response.json({items:[row],retrieval:{by:"catalogue",operation:"facets",concepts:["purpose/housing","stage/청년"],
+      conceptLabels:["주거·주택","청년"],usedTerms:[]}});
+  };
+  const out=await (await worker.fetch(searchRequest({question:"부산에서 자취할 집을 찾는 청년인데 어떤 도움을 받을 수 있어?"}),env)).json();
+  assert.equal(out.retrieval.by,"catalogue");
+  assert.equal("requested" in out.retrieval,false);
+  assert.equal(out.retrieval.operation,"facets");
+  assert.equal(out.answerMode,"source");
+  assert.equal(seen.llm.length,0);
+  assert.deepEqual(out.keywords,[]);
+});
+test("a conversational synonym removed by the server cannot reappear as a required keyword in follow-ups",async()=>{
+  const {env}=routedEnv({operation:"combined",keywords:["자취"],concepts:["purpose/housing","stage/청년"]},{
+    override:{operation:"facets",concepts:["purpose/housing","stage/청년"],conceptLabels:["주거·주택","청년"],usedTerms:[]}});
+  const out=await (await worker.fetch(searchRequest({question:"부산에서 자취할 집을 찾는 청년"}),env)).json();
+  assert.equal(out.retrieval.by,"model");
+  assert.equal(out.retrieval.requested,"combined");
+  assert.equal(out.retrieval.operation,"facets");
+  assert.deepEqual(out.keywords,[]);
+});

@@ -38,7 +38,7 @@ export const lookupOperations = {
 };
 
 export type RetrievalPlan = {
-  by: 'model' | 'literal' | 'identifier';
+  by: 'model' | 'literal' | 'catalogue' | 'identifier';
   requested?: keyof typeof lookupOperations;
   operation: keyof typeof lookupOperations;
   concepts: string[];

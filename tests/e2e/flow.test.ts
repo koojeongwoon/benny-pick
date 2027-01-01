@@ -139,7 +139,9 @@ describe("베니픽 공개 홈", async () => {
       title:joined?"송파구 난방비 지원사업":"난방비 지원", province:"서울특별시", area:"송파구", gov24,
       evidence:{benefit:"겨울 난방비 지급"}, priority:"12", trace:{source:"gov24", evidence:[], points:[], matches:[]} };
     const requests: unknown[] = [];
-    const retrieval = {by:"model",requested:"combined",operation:"title",concepts:["stage/아동"],conceptLabels:["아동"]};
+    const retrieval = changed
+      ? {by:"catalogue",operation:"facets",concepts:["stage/아동"],conceptLabels:["아동"]}
+      : {by:"model",requested:"combined",operation:"title",concepts:["stage/아동"],conceptLabels:["아동"]};
     await page.route("**/api/beta/**", route => {
       if (route.request().url().endsWith("/search")) return route.fulfill({ json:{items:[item],retrieval} });
       requests.push(route.request().postDataJSON());
@@ -176,8 +178,14 @@ describe("베니픽 공개 홈", async () => {
       expect(requests).toEqual([{source:item.source, id:item.id}]);
       await page.getByText("난방비 일부 지급").waitFor();
       await page.getByText("조회 경로 보기").click();
-      await page.getByText("AI가 선택한 방식 · 정책 분류와 원문 검색").waitFor();
-      await page.getByText("실제 조회 방식 · 사업명 조회").waitFor();
+      if (changed) {
+        await page.getByText("AI 해석 없이 질문에 나온 조건을 정책 분류와 대조했어요.").waitFor();
+        await page.getByText("실제 조회 방식 · 정책 분류 조회").waitFor();
+        expect(await page.getByText(/AI가 선택한 방식/).count()).toBe(0);
+      } else {
+        await page.getByText("AI가 선택한 방식 · 정책 분류와 원문 검색").waitFor();
+        await page.getByText("실제 조회 방식 · 사업명 조회").waitFor();
+      }
       await page.getByText("검색에 쓴 분류 · 아동").waitFor();
       if (joined) await page.getByText("두 출처를 함께 보여주는 이유").waitFor();
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
