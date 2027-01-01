@@ -155,6 +155,20 @@ describe("현재와 앞으로 접수하는 공고", () => {
     expect(currentIntake(check,startsAt)).toBe(true);
     expect(currentIntake({...check,status:"open"},startsAt)).toBe(false);
   });
+  it("동일 공고의 확인 시각 갱신만 허용하고 판본·출처·회차가 달라지면 차단한다", () => {
+    for(const row of [lh,youth]){
+      const previous={...row, noticeRevision:"a".repeat(64),checked:"2027-01-01T07:15:41Z"};
+      const fresh={...previous,checked:"2027-01-01T07:48:31Z",validUntil:startsAt};
+      expect(sameIntake(previous,fresh)).toBe(true);
+      expect(sameIntake(fresh,previous)).toBe(false);
+      for(const diff of [{noticeRevision:"b".repeat(64)}, {noticeRevision:undefined}, {id:"2"}, {title:"정정"},
+          {source:"gov24"},{url:row.url+"x"},{checked:"2027-01-01T07:01:00Z"},{checked:"invalid"},
+          {validUntil:previous.validUntil-1},{period:"변경"},{startsAt:startsAt+1}]){
+        expect(sameIntake(previous,{...fresh,...diff})).toBe(false);
+      }
+      expect(sameIntake(previous,{...previous,noticeRevision:"b".repeat(64)})).toBe(false);
+    }
+  });
   it("공고 식별자와 공식 상세 경로가 일치하고 신청 사이트를 신뢰할 수 있어야 한다", () => {
     for(const row of [lh,youth]){
       expect(noticeUrl(row)).toBe(row.url);
