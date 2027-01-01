@@ -28,6 +28,7 @@ export const lookupPointLabels = {
 };
 
 export type LookupTrace = {
+  source?: 'gov24';
   matches: { field: string; word: string; quote: string; scope?: string; role?: string }[];
   points: { reason: keyof typeof lookupPointLabels; points: number }[];
   evidence: ('explicit'|'sourceMention'|'combinedTag')[];

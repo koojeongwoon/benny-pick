@@ -43,7 +43,9 @@ export default {
           prior_child_age: previousChildcare && previousChildAge !== null ? String(previousChildAge) : ""};
       } else {
         const {source, id} = input;
-        if (!["central", "regional"].includes(source) || !/^WLF[0-9]{8}$/.test(id) || typeof id !== "string") return error(400);
+        if (typeof id !== "string" || (source === "gov24"
+          ? !/^[A-Za-z0-9_-]{1,100}$/.test(id)
+          : !["central", "regional"].includes(source) || !/^WLF[0-9]{8}$/.test(id))) return error(400);
         body = {source, id};
       }
     } catch {
@@ -68,9 +70,11 @@ export default {
         const intent = result.intent ?? plan?.intent;
         const needsArea = result.location?.choices?.length || result.location?.unresolved;
         if (needsArea) return Response.json({...result, intent}, {headers});
-        const explained = plan && Array.isArray(result.items)
+        let explained = plan && Array.isArray(result.items)
           ? await explainResults(env, body.question, {...result, intent}, context).catch(() => null)
           : null;
+        // An exact catalogue lookup should survive an empty model selection.
+        if (intent === "exact_title" && result.items?.length && !explained?.items.length) explained = null;
         return Response.json({...result, intent, ...explained, answerMode:explained && (explained.followUp || explained.reply || explained.items.some(p=>p.guidance)) ? "model" : "source",
           keywords:plan ? JSON.parse(plan.decision).phrases : [], ...(context ? {context} : {})}, {headers});
       }
