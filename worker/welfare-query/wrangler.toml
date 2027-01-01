@@ -6,7 +6,7 @@ preview_urls = false
 routes = [{ pattern = "benny-pick.lynply.com/api/beta/*", zone_name = "lynply.com" }]
 
 [vars]
-OPENAI_DAILY_LIMIT_MICRODOLLARS = "111000"
+OPENAI_DAILY_LIMIT_MICRODOLLARS = "1000000"
 
 [[durable_objects.bindings]]
 name = "AI_BUDGET"
