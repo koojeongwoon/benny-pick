@@ -22,6 +22,7 @@ defineProps<{
       <section v-if="trace.retrieval">
         <h3>어떻게 찾았나요?</h3>
         <p v-if="trace.retrieval.by==='identifier'">입력한 공고번호로 직접 조회했어요.</p>
+        <p v-else-if="trace.retrieval.by==='catalogue'">AI 해석 없이 질문에 나온 조건을 정책 분류와 대조했어요.</p>
         <p v-else-if="trace.retrieval.by==='literal'">AI 해석 없이 입력한 문구로 조회했어요.</p>
         <p v-else-if="trace.retrieval.requested==='notices'">지정한 출처에서 AI가 검색 조건을 골랐어요.</p>
         <p v-else-if="trace.retrieval.requested">AI가 선택한 방식 · {{ lookupOperations[trace.retrieval.requested] }}</p>

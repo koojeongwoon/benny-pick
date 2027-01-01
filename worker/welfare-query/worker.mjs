@@ -88,9 +88,11 @@ export default {
         : null;
       if (plan?.clarify) return Response.json({items:[], followUp:plan.clarify}, {headers});
       const {context, requestedOperation, ...query} = plan ?? {};
-      // Without a model decision only perform a literal lookup, without inferring a category.
+      // A direct identifier never widens. For ordinary questions the catalogue
+      // can recover explicitly stated axes if an exact literal returns nothing.
       if (route === "/search" && !plan) {
         const literal = body.question.trim();
+        if (!byId && !noticePlatform(literal)) query.fallback = "catalogue";
         query.intent = literal.length >= 2 && literal.length <= 30 ? "general" : "exact_title";
         query.decision = JSON.stringify({concepts:[], phrases:query.intent === "general" ? [literal] : []});
       }
@@ -112,7 +114,8 @@ export default {
           intent = result.intent ?? plan?.intent;
         }
         const retrieval = {
-          by:byId ? "identifier" : plan ? "model" : "literal",
+          by:byId ? "identifier" : plan ? "model" :
+            result.retrieval?.by === "catalogue" ? "catalogue" : "literal",
           ...(requestedOperation ? {requested:requestedOperation} : {}),
           operation:result.retrieval?.operation ?? (noticePlatform(body.question) ? "notices" :
             intent === "exact_title" ? "title" : plan ? "legacy" : "terms"),
@@ -128,7 +131,8 @@ export default {
         if (intent === "exact_title" && result.items?.length && !explained?.items.length) explained = null;
         // An application can close while the explanation is being generated.
         return Response.json(currentResults({...result, intent, ...explained, retrieval, answerMode:explained && (explained.followUp || explained.reply || explained.items.some(p=>p.guidance)) ? "model" : "source",
-          keywords:plan ? JSON.parse(query.decision).phrases : [], ...(context ? {context} : {})}), {headers});
+          keywords:result.retrieval?.usedTerms ?? (plan ? JSON.parse(query.decision).phrases : []),
+          ...(context ? {context} : {})}), {headers});
       }
       const detail = currentPolicy(await response.json());
       if (!detail || (detail.id && detail.id !== body.id) || (detail.source && detail.source !== body.source)) return error(404);
