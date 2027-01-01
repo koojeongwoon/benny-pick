@@ -1,4 +1,5 @@
 import { reserveAI, settleAI } from "./ai-budget.mjs";
+import { noticePlatform } from "./intake.mjs";
 
 export const MODEL = "gpt-5.4-mini";
 const RESPONSES_URL = "https://api.openai.com/v1/responses";
@@ -73,6 +74,34 @@ keywords는 분류가 충분하면 빈 배열이다. 분류만으로 구별되�
 지역이 없어도 전국과 지역 예시를 검색할 수 있다. 현재와 이전 질문에 복지 관련 단서가 전혀 없을 때만 clarify에 질문을 넣어라.
 정식 사업명을 명시하면 exact_title이고 title에 원문 사업명을 복사한다. area는 명시된 지역, childAge는 명시된 자녀의 만 나이만 넣는다. 비어있는 값은 "", [], 나이 미상은 -1.`;
 
+// Operations and concept identifiers come from the deployed query gateway.
+// Only this small set has a wire contract understood by this Worker.
+const supported = ["profile","title","facets","combined","terms","notices"];
+const ROUTE_PROMPT = `
+검색 서버가 제공한 operations 중 하나를 선택한다. 임의 쿼리는 만들지 않는다.
+- LH, 한국토지주택공사, 엘에이치, 온통청년을 명시한 질문은 notices다. 지역과 지원 종류, 대상 분류를 선택한다. 넓은 공고 조회에서는 keywords를 비운다. 단지명, 주택 유형이 있으면 보존한다. 신청 기간의 해석은 서버에 맡긴다.
+- 지역이나 접수 단계만 바꾸는 후속 질문이면 기존 LH·온통청년 출처와 공고 조건을 유지한다. 새 질문으로 바뀌면 이전 출처를 적용하지 않는다.
+- 정식 사업명은 title, 가구 특화 검색은 profile을 사용한다. 지역은 area로 분리한다.
+- 생활 상황이나 목적만으로 찾으면 facets, 사업명 일부나 고유 명사만 찾으면 terms를 쓴다.
+- 명사와 분류가 모두 있어야 하면 combined를 선택한다. 예를 들어 초등학교에 입학하는 아이를 위한 지원은 입학을 명사로, 교육과 아동을 분류로 쓴다. 사용자가 말한 대상과 지급 방식을 빠뜨리지 않는다. 같은 축의 분류는 대안이다.
+- 사용자가 쓴 복합어를 상위 단어 하나로 줄이지 않는다. 예를 들어 '입학준비금'은 '입학'으로 바꾸지 않는다.
+- 주거가 필요한 청년이 자취방을 찾는다면 집, 자취방 등을 고유 검색어로 제한하지 않는다. 구체적인 주택 유형을 지정했다면 유지한다.
+- 정책이 지금 신청 가능하거나 나중에 열릴 가능성을 묻는 표현은 검색어에 넣지 않는다.`;
+
+function wirePlan(operation, named, intent, concepts, phrases) {
+  if (!supported.includes(operation)) return null;
+  if (named) return operation === "notices" ? "notices" : null;
+  if (operation === "notices") return null;
+  if (intent === "exact_title") return "title";
+  if (operation === "profile" && ["grandparent","single_parent","youth_housing","childcare"].includes(intent)
+      && !phrases.length) return "profile";
+  // Preserve both constraints if a model supplied both fields. Submitting
+  // only its first word would silently discard an eligibility or benefit axis.
+  if (phrases.length) return concepts.length ? "combined" : "terms";
+  if (concepts.length) return "facets";
+  return ["grandparent","single_parent","youth_housing","childcare"].includes(intent) ? "profile" : null;
+}
+
 export async function lookupPlan(env, question, area, previousArea, previousIntent = "", previousQuestion = "", previousKeywords = []) {
   if (!env.OPENAI_API_KEY) return null;
   let catalog;
@@ -85,6 +114,11 @@ export async function lookupPlan(env, question, area, previousArea, previousInte
   } catch { return null; }
   const {version,scope,criteria,concepts} = catalog ?? {};
   if (version !== 1 || !criteria?.general || !criteria?.exact_title || !concepts || typeof concepts !== "object") return null;
+  const named = noticePlatform(question);
+  const previousSource = noticePlatform(previousQuestion);
+  const hasOps = supported.every(key => typeof catalog.operations?.[key] === "string");
+  const hasModes = hasOps && ["all","any"].every(k=>typeof catalog.keywordModes?.[k] === "string");
+  if (named && !hasOps) return null;
   const schema = {
     type:"object", additionalProperties:false,
     properties:{
@@ -97,32 +131,66 @@ export async function lookupPlan(env, question, area, previousArea, previousInte
     },
     required:["eventName","keywords","intent","continues","title","area","childAge","concepts","clarify"],
   };
-  const result = await structured(env, PLAN_PROMPT, {
+  if (hasOps) {
+    const choices = named ? ["notices"] : previousSource ? supported : supported.filter(k=>k!=="notices");
+    schema.properties = {operation:{type:"string",enum:choices},...schema.properties};
+    schema.required.unshift("operation");
+  }
+  if (hasModes) {
+    schema.properties.keywordMode = {type:"string",enum:["all","any"],
+      description:"독립된 조건이 모두 필요하면 all(예: 전세대출과 이자), 동의어나 대안이면 any(예: 전역 또는 제대). 검색어가 1개 이하면 any."};
+    schema.required.push("keywordMode");
+  }
+  const result = await structured(env, PLAN_PROMPT + (hasOps ? ROUTE_PROMPT : ""), {
+    ...(hasOps ? {operations:catalog.operations,source:named || ""} : {}),
     scope, criteria, concepts, previousIntent, previousArea:mask(previousArea),
     previousQuestion:mask(previousQuestion), previousKeywords:previousKeywords.map(mask), question:mask(question), area:mask(area),
   }, schema, 500);
   if (!result || !Object.hasOwn(criteria, result.intent)) return null;
   const clarification = safeLine(result.clarify, "");
-  if (clarification && !result.eventName && !result.keywords?.length && !result.concepts?.length && safeQuestion(clarification)) return {clarify:clarification};
+  if (!named && clarification && !result.eventName && !result.keywords?.length && !result.concepts?.length && safeQuestion(clarification)) return {clarify:clarification};
   const {intent, concepts:keys, keywords:phrases, childAge} = result;
   if (!Array.isArray(keys) || keys.length > 6 || !keys.every(k => typeof k === "string" && Object.hasOwn(concepts,k)) ||
       !Array.isArray(phrases) || phrases.length > 4 ||
       !phrases.every(t => typeof t === "string" && t.trim().length >= 2 && t.length <= 30 && !/[\x00-\x1f\x7f]/.test(t))) return null;
   const prior = result.continues === true ? mask(previousQuestion) : "";
+  const continuedSource = prior && !named && result.operation === "notices" ? previousSource : null;
+  const platform = named || continuedSource;
   const source = mask([question, area, prior, previousArea].join(" "));
   const copy = (t, max) => typeof t === "string" && t.trim() && t.length<=max && source.includes(t) ? t.trim() : "";
   const title = copy(result.title, 100);
   const event = copy(result.eventName,30);
   const chosen = [...new Set([
+    ...(platform && title.length >= 2 && title.length <= 30 ? [title] : []),
     ...(event.length >= 2 ? [event] : []), ...phrases,
     ...(prior ? previousKeywords.map(mask) : []),
   ])].slice(0,4);
-  if (intent === "exact_title" && !title) return null;
+  const exact = !platform && intent === "exact_title";
+  if (exact && (!title || !(question.includes(title) || prior.includes(title)))) return null;
+  const op = hasOps && wirePlan(result.operation, platform, intent, keys, chosen);
+  if (hasOps && !op) return null;
+  const decision = {concepts:exact ? [] : keys, phrases:exact ? [] : chosen};
+  if (op) {
+    decision.operation = op;
+    if (exact) decision.title = title;
+    if (hasModes && decision.phrases.length > 1) {
+      if (!["all","any"].includes(result.keywordMode)) return null;
+      decision.keywordMode = result.keywordMode;
+    }
+  }
+  // Preserve the new question's time constraint when adding a previous
+  // title or source. Only an explicit continuation may inherit a source.
+  let routedQuestion = question;
+  if (continuedSource) routedQuestion = (continuedSource === "lh" ? "LH " : "온통청년 ") + question;
+  if (exact && !op) routedQuestion = title;
+  else if (exact && !question.includes(title)) routedQuestion = title + " " + question;
+  if (routedQuestion.length > 100) return null;
   return {
-    intent, question: intent === "exact_title" ? title : question,
+    ...(op ? {requestedOperation:result.operation} : {}),
+    intent, question:routedQuestion,
     area:area || copy(result.area,25), prior_area:previousArea,
     prior_child_age:intent === "childcare" && Number.isInteger(childAge) && childAge >= 0 && childAge <= 99 ? String(childAge) : "",
-    decision:JSON.stringify({concepts:intent === "exact_title" ? [] : keys, phrases:intent === "exact_title" ? [] : chosen}),
+    decision:JSON.stringify(decision),
     context:prior,
   };
 }

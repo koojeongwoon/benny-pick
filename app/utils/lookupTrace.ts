@@ -13,10 +13,10 @@ export const lookupPointLabels = {
   cycle: '지원 주기 일치',
   description: '지원 내용 또는 개요에 관련 검색어 포함',
   basicNeeds: '위기 상황의 생계 유지 지원',
-  combined: '사업명에서 여러 관련 분류 확인',
+  combined: '여러 검색 조건이 함께 일치',
   situationPurpose: '생활 상황과 사업의 지원 목적이 함께 일치',
   generalAccess: '사업명에 별도의 특정 대상 표현이 적음',
-  exactTitle: '입력 문장이 사업명에 포함됨',
+  exactTitle: '입력한 사업명과 원문 제목이 일치',
   regionalCoverage: '해당 지역 사업',
   explicitAudience: '검토 근거에 조손가족 명시',
   keyword: '사업명 또는 원문에 검색어 있음',
@@ -27,7 +27,27 @@ export const lookupPointLabels = {
   singleParentChildRearing: '한부모 가정 대상 근거와 자녀 양육 지원이 모두 일치',
 };
 
+export const lookupOperations = {
+  title: '사업명 조회',
+  profile: '가구 특성별 조회',
+  terms: '원문 검색',
+  facets: '정책 분류 조회',
+  combined: '정책 분류와 원문 검색',
+  notices: '출처별 공고 조회',
+  legacy: '기존 검색 조건',
+};
+
+export type RetrievalPlan = {
+  by: 'model' | 'literal' | 'identifier';
+  requested?: keyof typeof lookupOperations;
+  operation: keyof typeof lookupOperations;
+  concepts: string[];
+  conceptLabels: string[];
+  keywordMode?: 'all' | 'any';
+};
+
 export type LookupTrace = {
+  retrieval?: RetrievalPlan;
   source?: 'gov24' | 'lh' | 'youth';
   matches: { field: string; word: string; quote: string; scope?: string; role?: string }[];
   points: { reason: keyof typeof lookupPointLabels; points: number }[];

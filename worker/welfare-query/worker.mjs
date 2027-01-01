@@ -20,8 +20,9 @@ function welfare(env, route, body) {
 // The model may repeat a city in keywords. A city belongs to coverage,
 // not a standalone reason to match the title or the responsible agency.
 function narrowTerms(query, area) {
-  if (!area || !query.decision || query.intent === "exact_title") return false;
+  if (!area || !query.decision) return false;
   const decision = JSON.parse(query.decision);
+  if (query.intent === "exact_title" && decision.operation !== "notices") return false;
   if (!decision.phrases.length) return false;
   const names = new Set([area.replace(/\s/g, "")]);
   for (const name of area.split(/\s+/)) {
@@ -34,7 +35,10 @@ function narrowTerms(query, area) {
     if (/^(?:충청|경상|전라)[남북]도$/.test(name)) names.add(name[0]+name[2]);
   }
   const terms = decision.phrases.filter(t => !names.has(t.replace(/\s/g, "")));
-  if (terms.length === decision.phrases.length || (!terms.length && !decision.concepts.length)) return false;
+  if (terms.length === decision.phrases.length ||
+      (!terms.length && !decision.concepts.length && decision.operation !== "notices")) return false;
+  if (!terms.length && decision.operation === "combined") decision.operation = "facets";
+  if (terms.length < 2) delete decision.keywordMode;
   query.decision = JSON.stringify({...decision,phrases:terms});
   return true;
 }
@@ -77,11 +81,13 @@ export default {
       return error(400);
     }
     try {
-      const plan = route === "/search" && !noticePlatform(body.question)
+      const byId = route === "/search" && noticePlatform(body.question) === "lh"
+        && /(?:^|\D)(?!(?:19|20)\d{6}(?!\d))\d{8,24}(?!\d)/.test(body.question);
+      const plan = route === "/search" && !byId
         ? await lookupPlan(env, body.question, body.area, body.prior_area, body.prior_intent, previousQuestion, previousKeywords)
         : null;
       if (plan?.clarify) return Response.json({items:[], followUp:plan.clarify}, {headers});
-      const {context, ...query} = plan ?? {};
+      const {context, requestedOperation, ...query} = plan ?? {};
       // Without a model decision only perform a literal lookup, without inferring a category.
       if (route === "/search" && !plan) {
         const literal = body.question.trim();
@@ -93,7 +99,7 @@ export default {
       if (response.status !== 200) return error([400, 404, 429].includes(response.status) ? response.status : 503);
       if (route === "/search") {
         let result = currentResults(await response.json());
-        const intent = result.intent ?? plan?.intent;
+        let intent = result.intent ?? plan?.intent;
         const needsArea = result.location?.choices?.length || result.location?.unresolved;
         if (needsArea) return Response.json({...result, intent}, {headers});
         // When only the catalogue identified the area, redo the bounded keyword
@@ -103,7 +109,17 @@ export default {
           const refined = await welfare(env, route, {...body,...query});
           if (!refined.ok) return error(503);
           result = currentResults(await refined.json());
+          intent = result.intent ?? plan?.intent;
         }
+        const retrieval = {
+          by:byId ? "identifier" : plan ? "model" : "literal",
+          ...(requestedOperation ? {requested:requestedOperation} : {}),
+          operation:result.retrieval?.operation ?? (noticePlatform(body.question) ? "notices" :
+            intent === "exact_title" ? "title" : plan ? "legacy" : "terms"),
+          concepts:result.retrieval?.concepts ?? [],
+          conceptLabels:result.retrieval?.conceptLabels ?? [],
+          ...(result.retrieval?.keywordMode ? {keywordMode:result.retrieval.keywordMode} : {}),
+        };
         // A model may drop future opportunities or imply that registration is already open.
         let explained = plan && result.items.length > 0 && !result.items.some(useSourceSchedule)
           ? await explainResults(env, body.question, {...result, intent}, context).catch(() => null)
@@ -111,7 +127,7 @@ export default {
         // An exact catalogue lookup should survive an empty model selection.
         if (intent === "exact_title" && result.items?.length && !explained?.items.length) explained = null;
         // An application can close while the explanation is being generated.
-        return Response.json(currentResults({...result, intent, ...explained, answerMode:explained && (explained.followUp || explained.reply || explained.items.some(p=>p.guidance)) ? "model" : "source",
+        return Response.json(currentResults({...result, intent, ...explained, retrieval, answerMode:explained && (explained.followUp || explained.reply || explained.items.some(p=>p.guidance)) ? "model" : "source",
           keywords:plan ? JSON.parse(query.decision).phrases : [], ...(context ? {context} : {})}), {headers});
       }
       const detail = currentPolicy(await response.json());
