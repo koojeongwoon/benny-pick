@@ -41,7 +41,7 @@ lookup에서 조회 한 가지를 선택한다. 배열은 question 원문을 빠
 
 // Previous dialogue is evidence, never part of the sentence to be quoted now.
 export const followUpInstructions = `
-이번에는 이전 대화가 있다. 맨 먼저 lookup에서 fresh 또는 refine 하나만 고른다.
+이번에는 이전 대화가 있다. previous.original은 이전에 끝난 문장이다. 인용할 현재 질문은 question 하나다. 맨 먼저 lookup에서 fresh 또는 refine 하나만 고른다.
 - 제품·사업·지원 내용을 바꾸는 질문은 fresh다. 질문이 짧아도 상품을 명시했으면 새 조건으로 조회한다. previous를 인용하지 않는다. 지역은 따로 말하지 않으면 서버가 이전 지역을 유지한다.
 - 이전 조건을 그대로 두고 지역이나 접수 시기만 바꾸면 refine이다. previous가 출처를 지목하면 notices를 고른다. 지역·시간만 새로 언급해도 충분한 요청이다. 이전에 실제로 쓴 출처와 명사만 carried에 넣는다. previous.phase가 open 또는 upcoming일 때 지역만 바꾸면 keepPhase=true, 접수 시기를 바꾸면 false다.
 - 두 경우 모두 현재 question에서만 인용한다. 과거에만 있는 단어는 절대 현재 인용에 덧붙이지 않는다. 현재 발화 전체가 시기를 고르는 말이면 그 문장 전체를 open, upcoming, phase 중 한 곳에 그대로 넣는다. 끝에 남는 조사와 문장부호도 request에 그대로 둔다.
@@ -50,7 +50,7 @@ lookup 예시
 이전 인천 LH 신청 중, previous.phase=open / 현재 앞으로 열리는 것만 → {"refine":{"notices":[{"upcoming":"앞으로 열리는 것만"}],"intent":"housing","carried":[{"source":"LH"}],"keepPhase":false}}
 이전 경기 대출 이자 / 현재 면접 정장 대여는? → {"fresh":{"combined":[{"must":"면접","concepts":["purpose/employment"]},{"must":"정장 대여","concepts":[]},{"request":"는?"}],"intent":"employment"}}
 이전 창업자금대출 이자 / 현재 지금 신청 중인 거? → {"refine":{"combined":[{"open":"지금 신청 중인 거?"}],"intent":"finance","carried":[{"must":"창업자금대출","concepts":["purpose/finance"]},{"must":"이자","concepts":[]}]}}
-아래 입력 맨 끝의 question을 원문 그대로 써라. 예시 문구나 이전 발화를 섞지 않는다.`;
+배열을 닫기 전에 마지막 인용의 끝이 question의 마지막 글자와 같은지 확인한다. 명사 뒤에 남은 조사·물음표 등이 있으면 마지막 원소에 request로 인용한다.`;
 
 const timeRoles = ["open","upcoming","phase"];
 const canKeepPhase = input => !!input.previousQuestion && ["open","upcoming"].includes(input.previousPhase);
@@ -79,7 +79,9 @@ export function planSchema(catalog, input) {
     return {anyOf:roles.map(role=>{
       const classified = needsCodes(op,role);
       const key = role + (classified ? "WithCodes" : "") + (prior ? "Prior" : "");
-      const props = {[role]:phrase};
+      const props = {[role]:role==="request" && input.previousQuestion
+        ? {...phrase,description:"현재 question에서 조사와 어미, 문장부호를 빠짐없이 옮긴다. 끝에 남은 글자도 여기에 포함한다."}
+        : phrase};
       if (prior && role==="source") props.source=choice([priorSource(input)]);
       if (prior && (role==="must" || role==="alternative") && input.previousKeywords.length) {
         props[role]=choice(unique(input.previousKeywords));

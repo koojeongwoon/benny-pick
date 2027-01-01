@@ -12,7 +12,7 @@ async function structured(env, system, input, schema, tokens, invalidOutput = nu
   const body = {
     model: MODEL, store: false, stream: false,
     instructions: system, input: JSON.stringify(input),
-    reasoning: {effort: schema.properties.lookup ? "low" : "none"},
+    reasoning: {effort: schema.properties.lookup ? (input.previous ? "medium" : "low") : "none"},
     text: {format: {type: "json_schema", name, strict: true, schema}},
     max_output_tokens: tokens,
   };
@@ -102,7 +102,7 @@ export async function lookupPlan(env, question, area, previousArea, previousInte
     if (input.previousQuestion) input.previousPhase=previousPhase;
     const task = input.previousQuestion ? {
       scope, criteria, concepts, operations:catalog.operations,
-      previous:{question:input.previousQuestion, area:input.previousArea, intent:previousIntent,
+      previous:{original:input.previousQuestion, area:input.previousArea, intent:previousIntent,
         keywords:input.previousKeywords, phase:previousPhase, source:priorSource(input)},
       area:input.area, source:named||"", question:input.question,
     } : {...input, operations:catalog.operations, source:named||""};

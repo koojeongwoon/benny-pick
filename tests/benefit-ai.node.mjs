@@ -596,7 +596,9 @@ test("follow-up source and time evidence stay separate from the current region",
   assert.equal(seen.llm.length,1);
   const input=JSON.parse(seen.llm[0].input.input);
   assert.equal(input.question,question);
-  assert.equal(input.previous.question,previousQuestion);
+  assert.equal(input.previous.original,previousQuestion);
+  assert(!Object.hasOwn(input.previous,"question"));
+  assert.equal(seen.llm[0].input.reasoning.effort,"medium");
   assert.equal(input.previous.source,"LH");
   assert.equal(input.previous.area,previousArea);
   assert.equal(input.previous.phase,"upcoming");
@@ -682,7 +684,7 @@ test("a change of subject has no slots for old evidence, even for a short questi
   for (const branch of choices[0].properties.fresh.anyOf) {
     assert(!branch.properties.carried && !branch.properties.keepPhase);
   }
-  for (const lookup of [{fresh:{...fresh,carried:[]}},{fresh:{...fresh,keepPhase:true}},{fresh,refine:fresh},{refine:fresh}]){
+  for (const lookup of [{fresh:{...fresh,combined:fresh.combined.slice(0,-1)}},{fresh:{...fresh,carried:[]}},{fresh:{...fresh,keepPhase:true}},{fresh,refine:fresh},{refine:fresh}]){
     const bad=routedEnv(lookup);
     const rejected=await (await worker.fetch(searchRequest(message),bad.env)).json();
     assert.equal(rejected.retrieval.planRejected,true);
