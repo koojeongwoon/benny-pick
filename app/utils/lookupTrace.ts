@@ -19,7 +19,7 @@ export const lookupPointLabels = {
   exactTitle: '입력한 사업명과 원문 제목이 일치',
   regionalCoverage: '해당 지역 사업',
   explicitAudience: '검토 근거에 조손가족 명시',
-  keyword: '사업명 또는 원문에 검색어 있음',
+  keyword: '사업명과 원문에서 확인한 관련성',
   grandparentTitle: '사업명에 조손 명시',
   childcareCore: '사업명에 주요 육아·보육 지원 명시',
   preschool: '말씀하신 나이대에서 확인할 유아 프로그램',
@@ -55,6 +55,22 @@ export type LookupTrace = {
   evidenceFields: string[];
   grandparentAudience: boolean;
 };
+
+// The API keeps the same score key for several kinds of evidence. A
+// source, category or ID match does not require the user's words in the title.
+export function lookupPointLabel(trace: LookupTrace, reason: keyof typeof lookupPointLabels) {
+  if (reason !== 'keyword') return lookupPointLabels[reason];
+  if (trace.matches.some(hit => hit.field === 'dcterms:identifier')) return '공고번호 일치';
+  switch (trace.retrieval?.operation) {
+    case 'facets': return '정책 분류 일치';
+    case 'profile': return '가구 특성과 관련된 근거';
+    case 'title': return '사업명과 관련된 근거';
+    case 'combined': return '원문과 정책 분류의 관련성';
+    case 'notices': return '지정한 출처의 공고와 관련된 근거';
+    case 'terms': return '원문에서 검색어 확인';
+    default: return lookupPointLabels.keyword;
+  }
+}
 
 export const lookupEvidence = {
   explicit: {

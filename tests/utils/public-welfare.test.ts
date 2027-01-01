@@ -4,6 +4,7 @@ import worker from "../../worker/welfare-query/worker.mjs";
 import { areaName, bokjiroUrl, governmentUrl, applicationFields, intakeText, sameIntake, intakeTitle, applicationUrl,
   noticeUrl, providerName, groupedSessions, officePhone, officialSearch } from "../../app/utils/policySources";
 
+import { lookupPointLabel, type LookupTrace } from "../../app/utils/lookupTrace";
 import { applicationCalendar } from "../../app/utils/applicationCalendar";
 import { currentIntake, currentResults } from "../../worker/welfare-query/intake.mjs";
 
@@ -205,5 +206,21 @@ describe("현재와 앞으로 접수하는 공고", () => {
         expect(invalid.fetch).not.toHaveBeenCalled();
       }
     }
+  });
+});
+
+describe("실제 조회 근거에 맞는 검색 점수", () => {
+  const trace:LookupTrace = { source:"lh", evidence:[], evidenceFields:[], grandparentAudience:false,
+    matches:[{field:"w:sourceType",word:"LH 주택",quote:""}],points:[{reason:"keyword",points:14}] };
+  it("분류 조회를 문자 일치로 표시하지 않는다", () => {
+    const selected:LookupTrace = {...trace,retrieval:{by:"model",requested:"combined",operation:"facets",concepts:["stage/청년"],conceptLabels:["청년"]}};
+    expect(lookupPointLabel(selected,"keyword")).toBe("정책 분류 일치");
+    expect(lookupPointLabel(selected,"regionalCoverage")).toBe("해당 지역 사업");
+  });
+  it("공고번호를 직접 지정한 근거와 일반 공고 조회를 구분한다", () => {
+    const direct:LookupTrace = {...trace,retrieval:{by:"identifier",operation:"notices",concepts:[],conceptLabels:[]},
+      matches:[{field:"dcterms:identifier",word:"0000061230",quote:""}]};
+    expect(lookupPointLabel(direct,"keyword")).toBe("공고번호 일치");
+    expect(lookupPointLabel(trace,"keyword")).not.toContain("검색어");
   });
 });
