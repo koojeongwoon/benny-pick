@@ -219,3 +219,31 @@ test("a scheduled government service cannot be silently omitted by an explanatio
   assert.equal(seen.llm.length,1);
   assert.equal(out.reply,undefined);
 });
+
+test("place names cannot crowd out a housing query; look up the area and topic separately",async()=>{
+  const {env,seen}=fakeEnv({decision:{...plan,intent:"general",keywords:["청주","전세대출"],area:"청주"}});
+  const result=await (await worker.fetch(searchRequest({question:"청주 전세대출 이자"}),env)).json();
+  assert.equal(seen.search.length,1);
+  assert.equal(seen.search[0].area,"청주");
+  assert.deepEqual(JSON.parse(seen.search[0].decision).phrases,["전세대출"]);
+  assert.deepEqual(result.keywords,["전세대출"]);
+});
+
+test("a place detected by the catalogue can narrow an inferred query without a second model call",async()=>{
+  const {env,seen}=fakeEnv({decision:{...plan,intent:"general",keywords:["충북","청주","전세대출"]}});
+  const prior=env.WELFARE.fetch;
+  const entry={...row,id:"571000000190",source:"gov24",status:"upcoming",intakeBasis:"verify",startsAt:live.validUntil};
+  env.WELFARE.fetch=async(url,req)=>{
+    if(!url.endsWith("/search"))return prior(url,req);
+    const query=JSON.parse(req.body);
+    seen.search.push(query);
+    const words=JSON.parse(query.decision).phrases;
+    const items=words.length===1 ? [entry] : [{...row,title:"청주시 시간제보육 지원"}];
+    return Response.json({location:{label:"충청북도 청주시"},items});
+  };
+  const result=await (await worker.fetch(searchRequest({question:"충북 청주 전세대출 이자"}),env)).json();
+  assert.equal(seen.llm.length,1);
+  assert.equal(seen.search.length,2);
+  assert.deepEqual(result.items,[entry]);
+  assert.deepEqual(result.keywords,["전세대출"]);
+});
