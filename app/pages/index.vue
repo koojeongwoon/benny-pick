@@ -194,6 +194,13 @@ async function search(question:string,area='',previous=''){
     question:question.slice(0,100), previousQuestion:topic.value.slice(0,100),previousKeywords:previousKeywords.value, area, previousArea:previous.slice(0,25),
     previousPhase:previousPhase.value, previousChildcare:lookupIntent.value==='childcare', previousChildAge:childAge.value,
   },retry:0});
+  if (result.retrieval?.planRejected && !result.items.length) {
+    // Preserve the last successful context. A failed interpretation says
+    // nothing about whether the requested benefit exists.
+    items.value=[];
+    refreshIntake();
+    return '검색 조건을 정확히 확인하지 못했어요. 지역과 지원 종류를 한 문장으로 다시 적어주세요.';
+  }
   topic.value=result.context||question;
   previousKeywords.value=result.keywords??[];
   previousPhase.value=result.retrieval?.planVersion===2 ? result.retrieval.phase : undefined;

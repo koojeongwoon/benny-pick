@@ -130,6 +130,7 @@ export default {
         const retrieval = {
           by:byId ? "identifier" : plan ? "model" :
             result.retrieval?.by === "catalogue" ? "catalogue" : "literal",
+          ...(proposal?.invalidPlan ? {planRejected:true} : {}),
           ...(requestedOperation ? {requested:requestedOperation,planVersion:2,phase:result.retrieval.phase} : {}),
           operation:result.retrieval?.operation ?? (noticePlatform(body.question) ? "notices" :
             intent === "exact_title" ? "title" : plan ? "legacy" : "terms"),

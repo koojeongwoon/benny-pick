@@ -45,6 +45,7 @@ export type RetrievalPlan = {
   conceptLabels: string[];
   keywordMode?: 'all' | 'any';
   planVersion?: 2;
+  planRejected?: boolean;
   phase?: 'open' | 'upcoming' | 'any';
   terms?: string[];
   area?: string;
