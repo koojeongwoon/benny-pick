@@ -16,6 +16,18 @@ export type PolicySource = {
   gov24?: GovernmentService;
 };
 
+export type GovernmentNotice = {
+  id: string;
+  title: string;
+  agency: string;
+  department?: string;
+  benefit: string;
+  target: string;
+  criteria: string;
+  period: string;
+  method: string;
+};
+
 export function areaName(p: PolicySource) {
   if (p.source === 'central' || (p.source === 'gov24' && p.gov24?.scope === 'national')) return '전국';
   return [p.province, p.area].filter(Boolean).join(' ') || '지역 확인 필요';

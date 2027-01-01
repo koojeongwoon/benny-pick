@@ -52,18 +52,23 @@ describe("베니픽 공개 홈", async () => {
     }
   }, 30000);
 
-  test.each([true, false])("모바일에서 출처별 링크와 상세를 구분한다 (통합 %s)", async (joined) => {
-    const page = await createPage(undefined, { viewport: { width: 375, height: 812 } });
+  test.each([
+    {joined:true, linked:true, width:375}, {joined:false, linked:false, width:375},
+    {joined:true, linked:true, width:1280}, {joined:true, linked:false, width:375},
+  ])("출처별 링크와 상세를 구분한다 (통합 $joined, 연결 $linked, 너비 $width)", async ({joined,linked,width}) => {
+    const page = await createPage(undefined, { viewport: { width, height: 812 } });
     const serviceUrl = "https://plus.gov.kr/portal/benefitV2/benefitTotalSrvcList/benefitSrvcDtl?svcSeq=23&bnefType=all&svcId=G1";
     const gov24 = { id:"G1", title:"난방비 지원", agency:"서울특별시 송파구", department:"복지과", scope:"regional", url:serviceUrl };
     const item = { id:joined?"WLF00000001":"G1", source:joined?"regional":"gov24",
       title:joined?"송파구 난방비 지원사업":"난방비 지원", province:"서울특별시", area:"송파구", gov24,
       evidence:{benefit:"겨울 난방비 지급"}, priority:"12", trace:{source:"gov24", evidence:[], points:[], matches:[]} };
-    let detail;
+    const requests: unknown[] = [];
     await page.route("**/api/beta/**", route => {
       if (route.request().url().endsWith("/search")) return route.fulfill({ json:{items:[item]} });
-      detail = route.request().postDataJSON();
-      return route.fulfill({ json:{target:"송파구 거주 가구",criteria:"",period:"연중",benefit:"난방비 일부 지급",facts:[]} });
+      requests.push(route.request().postDataJSON());
+      return route.fulfill({ json:{target:"송파구 거주 가구",criteria:"",period:"연중",benefit:"난방비 일부 지급",facts:[],
+        agency:"송파구청 복지과",
+        gov24:joined ? {...gov24, id:linked?"G1":"G2", benefit:"동절기 난방비 보조", period:"매년 11월", method:"주민센터 방문", target:"관내 저소득 가구", criteria:""} : undefined} });
     });
     try {
       await page.goto(url("/"), { waitUntil:"hydration" });
@@ -73,13 +78,39 @@ describe("베니픽 공개 홈", async () => {
       expect(await page.locator("article").count()).toBe(1);
       expect(await page.getByRole("link", {name:/정부24/}).getAttribute("href")).toBe(serviceUrl);
       expect(await page.getByRole("link", {name:/복지로/}).count()).toBe(joined ? 1 : 0);
+      const compare = page.getByText("두 출처 지원 내용 비교");
+      expect(await compare.count()).toBe(joined ? 1 : 0);
+      if (joined) {
+        await compare.click();
+        await page.getByText("송파구청 복지과").waitFor();
+        if (linked) {
+          await page.getByText("매년 11월").waitFor();
+          await page.getByText("주민센터 방문").waitFor();
+          await page.getByText("동절기 난방비 보조").waitFor();
+          await page.getByText("정부24 지원 대상과 선정 기준").click();
+          await page.getByText("관내 저소득 가구").waitFor();
+        } else {
+          await page.getByText(/현재 이 사업에 연결된/).waitFor();
+          expect(await page.getByText("동절기 난방비 보조").count()).toBe(0);
+        }
+      }
       await page.getByText("지원 조건 자세히 보기").click();
       await page.getByText("송파구 거주 가구").waitFor();
-      expect(detail).toEqual({source:item.source, id:item.id});
-      if (!joined) await page.getByText("난방비 일부 지급").waitFor();
+      expect(requests).toEqual([{source:item.source, id:item.id}]);
+      await page.getByText("난방비 일부 지급").waitFor();
       await page.getByText("조회 경로 보기").click();
       if (joined) await page.getByText("두 출처를 함께 보여주는 이유").waitFor();
-      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(375);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+      expect(await page.locator("article").evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
+      if (linked) {
+        await page.getByLabel("메시지").fill("송파구 겨울철 난방비");
+        await page.getByRole("button", { name:"보내기" }).click();
+        await page.locator("article").nth(1).waitFor();
+        expect(await page.locator("article").first().getByText("매년 11월").isVisible()).toBe(true);
+        await page.locator("article").nth(1).getByText("두 출처 지원 내용 비교").click();
+        await page.locator("article").nth(1).getByText("동절기 난방비 보조").waitFor();
+        expect(requests).toHaveLength(1);
+      }
     } finally {
       await page.close();
     }
