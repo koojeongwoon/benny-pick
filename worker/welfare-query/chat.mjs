@@ -12,7 +12,7 @@ async function structured(env, system, input, schema, tokens, invalidOutput = nu
   const body = {
     model: MODEL, store: false, stream: false,
     instructions: system, input: JSON.stringify(input),
-    reasoning: {effort: "none"},
+    reasoning: {effort: schema.properties.lookup ? "low" : "none"},
     text: {format: {type: "json_schema", name, strict: true, schema}},
     max_output_tokens: tokens,
   };
@@ -100,7 +100,7 @@ export async function lookupPlan(env, question, area, previousArea, previousInte
     if (catalog.planVersion !== 2 || !operations.every(key=>typeof catalog.operations[key]==="string")
         || !["all","any"].every(k=>typeof catalog.keywordModes?.[k]==="string")) return null;
     const result = await structured(env, instructions, {...input, operations:catalog.operations, source:named||""},
-      planSchema(catalog,input), 900, false);
+      planSchema(catalog,input), 1200, false);
     if (result === null) return null;
     let reason = "clarify";
     const accepted = checkedPlan(result,catalog,input,check=>{reason=check;});
