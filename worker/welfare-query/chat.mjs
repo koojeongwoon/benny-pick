@@ -1,6 +1,6 @@
 import { reserveAI, settleAI } from "./ai-budget.mjs";
 import { noticePlatform } from "./intake.mjs";
-import { checkedPlan, instructions, operations, planSchema } from "./lookup-plan.mjs";
+import { checkedPlan, followUpInstructions, instructions, operations, planSchema } from "./lookup-plan.mjs";
 
 export const MODEL = "gpt-5.4-mini";
 const RESPONSES_URL = "https://api.openai.com/v1/responses";
@@ -99,8 +99,14 @@ export async function lookupPlan(env, question, area, previousArea, previousInte
   if (catalog.operations) {
     if (catalog.planVersion !== 2 || !operations.every(key=>typeof catalog.operations[key]==="string")
         || !["all","any"].every(k=>typeof catalog.keywordModes?.[k]==="string")) return null;
-    const result = await structured(env, instructions, {...input, operations:catalog.operations, source:named||""},
-      planSchema(catalog,input), 1200, false);
+    const task = input.previousQuestion ? {
+      scope, criteria, concepts, operations:catalog.operations,
+      previous:{question:input.previousQuestion, area:input.previousArea, intent:previousIntent,
+        keywords:input.previousKeywords, source:noticePlatform(input.previousQuestion)||""},
+      area:input.area, source:named||"", question:input.question,
+    } : {...input, operations:catalog.operations, source:named||""};
+    const prompt = input.previousQuestion ? instructions + followUpInstructions : instructions;
+    const result = await structured(env, prompt, task, planSchema(catalog,input), 1200, false);
     if (result === null) return null;
     let reason = "clarify";
     const accepted = checkedPlan(result,catalog,input,check=>{reason=check;});

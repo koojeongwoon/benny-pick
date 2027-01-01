@@ -39,6 +39,21 @@ lookup에서 조회 한 가지를 선택한다. 배열은 question 원문을 빠
 기초연금 → {"title":[{"title":"기초연금"}],"intent":"exact_title"}
 면접 정장 또는 교통비 → {"combined":[{"topic":"면접","concepts":["purpose/employment"]},{"alternative":"정장","concepts":[]},{"request":"또는"},{"alternative":"교통비","concepts":[]}],"intent":"employment"}`;
 
+// Previous dialogue is evidence, never part of the sentence to be quoted now.
+export const followUpInstructions = `
+이번 입력에는 previous와 question이 따로 있다. 이전 대화는 previous에만 있다. 현재 발화는 맨 끝 question이다.
+- 지금 고른 조회 배열에는 오직 question만 처음부터 마지막 문장부호까지 그대로 복사한다. 이전 지역·출처·상품은 이 배열에 끼워 넣지 않는다. 이전 질문의 인용은 carried에만 넣는다.
+- 지역·접수 단계만 바꿀 때는 continues=true다. previous에 LH·온통청년이 있으면 notices를 고르고 출처를 carried에 인용한다. 지역만 다시 말한 것도 완전한 후속 질문이다. 다시 무엇을 찾는지 묻지 않는다. 이전에 한정한 유형이나 기간은 새 조건과 충돌하지 않을 때만 유지한다.
+- 새 상품·사업·지원 내용으로 바꾸는 경우는 continues=false, carried=[]다. 이전 키워드를 억지로 보존하지 않는다. 지역을 생략하면 대화에서 확인한 지역은 서버가 유지한다.
+- 현 발화의 조사, 어미, 물음표, 그럼 같은 말도 현재 배열에서 request로 복사한다. 선택과 인용은 아래처럼 구분한다.
+이전 인천 LH 공고 / 현재 대전은? → {"notices":[{"area":"대전"},{"request":"은?"}],"intent":"housing","continues":true,"carried":[{"source":"LH"}]}
+이전 경기 LH 매입임대 / 현재 그럼 신청 중인 건만 → {"notices":[{"request":"그럼"},{"open":"신청 중"},{"request":"인 건만"}],"intent":"housing","continues":true,"carried":[{"source":"LH"},{"must":"매입임대","concepts":[]}]}
+이전 서울 전세대출 이자 / 현재 창업자금대출 이자는? → {"combined":[{"must":"창업자금대출","concepts":["purpose/finance"]},{"must":"이자","concepts":[]},{"request":"는?"}],"intent":"finance","continues":false,"carried":[]}
+이전 월세 지원 / 현재 제주에서는? → {"terms":[{"area":"제주"},{"request":"에서는?"}],"intent":"housing","continues":true,"carried":[{"must":"월세"}]}`;
+
+const timeRoles = ["open","upcoming","phase"];
+const priorFields = op => [...fields[op],...timeRoles];
+
 function options(input) {
   if (noticePlatform(input.question)) return ["notices"];
   return noticePlatform(input.previousQuestion) ? operations : operations.filter(k=>k!=="notices");
@@ -64,7 +79,7 @@ export function planSchema(catalog, input) {
     const props = {[op]:list(evidence(op,[...common,...roles]),32,1),intent:choice(intents)};
     if (input.previousQuestion) {
       props.continues={type:"boolean"};
-      props.carried=list(evidence(op,roles),12);
+      props.carried=list(evidence(op,priorFields(op)),12);
     }
     branches.push(record(props));
   }
@@ -80,7 +95,7 @@ const shaped = (value, keys) => value !== null && typeof value === "object" && !
 const unique = items => [...new Set(items)];
 
 function evidenceOf(item, op, prior, catalog) {
-  const allowed = prior ? fields[op] : [...common,...fields[op]];
+  const allowed = prior ? priorFields(op) : [...common,...fields[op]];
   const role = allowed.find(k=>Object.hasOwn(item ?? {},k));
   if (!role) return null;
   const classified = needsCodes(op,role);
@@ -122,6 +137,7 @@ export function checkedPlan(raw, catalog, input, report=()=>{}) {
     return reject("coverage");
   }
   if (inherited.some(p=>!previousQuestion.includes(p.text))) return reject("context");
+  if (current.some(p=>timeRoles.includes(p.role)) && inherited.some(p=>timeRoles.includes(p.role))) return reject("phase");
   const read = role => spans.filter(p=>p.role===role).map(p=>p.text);
   const must=read("must"), alternatives=read("alternative");
   // Different required expressions can support the same concept. The query

@@ -583,3 +583,47 @@ test("a conversational request preserves the literal quote, particles, punctuati
     assert.deepEqual(await lookupPlan(bad.env,question,"",""),{invalidPlan:true});
   }
 });
+
+test("follow-up source and time evidence stay separate from the current region",async()=>{
+  const {env,seen}=routedEnv({notices:[{area:"시흥시"},{request:"는?"}],carried:[{source:"LH"},{upcoming:"접수 예정"}],
+    intent:"general",continues:true},{source:"lh"});
+  const question="시흥시는?",previousQuestion="서울 LH 접수 예정",previousArea="서울특별시";
+  const out=await (await worker.fetch(searchRequest({question,previousQuestion,previousArea}),env)).json();
+  assert.equal(out.retrieval.by,"model");
+  assert.equal(out.retrieval.phase,"upcoming");
+  assert.equal(seen.search[0].area,"시흥시");
+  assert.equal(seen.search[0].question,"LH 시흥시는?");
+  assert.equal(seen.llm.length,1);
+  const input=JSON.parse(seen.llm[0].input.input);
+  assert.equal(input.question,question);
+  assert.equal(input.previous.question,previousQuestion);
+  assert.equal(input.previous.source,"lh");
+  assert.equal(input.previous.area,previousArea);
+  assert(!Object.hasOwn(input,"previousQuestion"));
+});
+
+test("replacing the product does not require carrying earlier terms, and a conflicting phase fails closed",async()=>{
+  const question="학자금대출 이자는?";
+  const combined=[{must:"학자금대출",concepts:["purpose/finance"]},{must:"이자",concepts:[]},{request:"는?"}];
+  const {env,seen}=routedEnv({combined,intent:"general",continues:false,carried:[]});
+  const out=await (await worker.fetch(searchRequest({question,previousQuestion:"청주 전세대출 이자",previousArea:"충청북도 청주시",previousKeywords:["전세대출","이자"]}),env)).json();
+  assert.equal(out.retrieval.by,"model");
+  assert.deepEqual(out.keywords,["학자금대출","이자"]);
+  assert.equal(seen.search[0].prior_area,"충청북도 청주시");
+  assert.equal(seen.llm.length,1);
+  const conflict=routedEnv({notices:[{upcoming:"접수 예정"}],intent:"general",continues:true,carried:[{source:"LH"},{open:"접수 중"}]});
+  assert.deepEqual(await lookupPlan(conflict.env,"접수 예정","","서울","","서울 LH 접수 중"),{invalidPlan:true});
+  const mixed=routedEnv({notices:[{source:"LH"},{area:"시흥시"},{request:"는?"}],intent:"general",continues:true,carried:[]});
+  assert.deepEqual(await lookupPlan(mixed.env,"시흥시는?","","서울","","서울 LH 공고"),{invalidPlan:true});
+});
+
+test("follow-up inputs use masked context and keep request-only identifiers out of terms",async()=>{
+  const {env,seen}=routedEnv({terms:[{must:"등록금"}],intent:"general",continues:false,carried:[]});
+  const privateMail="user@example.net";
+  await lookupPlan(env,"등록금","","","","사용자 "+privateMail,[privateMail]);
+  assert(!seen.llm[0].input.input.includes(privateMail));
+  const prior=JSON.parse(seen.llm[0].input.input).previous;
+  assert.deepEqual(prior.keywords,["[이메일]"]);
+  const invalid=routedEnv({terms:[{area:"대구"}],intent:"general",continues:true,carried:[{must:"[이메일]"}]});
+  assert.deepEqual(await lookupPlan(invalid.env,"대구","","","",privateMail),{invalidPlan:true});
+});
