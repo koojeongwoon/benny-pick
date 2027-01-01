@@ -1,9 +1,11 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import worker from "../../worker/welfare-query/worker.mjs";
-import { areaName, bokjiroUrl, governmentUrl, applicationFields, intakeText, sameIntake } from "../../app/utils/policySources";
+import { areaName, bokjiroUrl, governmentUrl, applicationFields, intakeText, sameIntake, intakeTitle, applicationUrl,
+  noticeUrl, providerName, groupedSessions, officePhone, officialSearch } from "../../app/utils/policySources";
 
-import { currentResults } from "../../worker/welfare-query/intake.mjs";
+import { applicationCalendar } from "../../app/utils/applicationCalendar";
+import { currentIntake, currentResults } from "../../worker/welfare-query/intake.mjs";
 
 const live = {status:"open", intakeBasis:"standing", period:"상시 신청", validUntil: Math.floor(Date.now()/1000)+86400} as const;
 const origin = "https://benny-pick.lynply.com";
@@ -128,5 +130,79 @@ describe("계정 없는 복지 조회", () => {
     const { fetch, response } = query(path, { question: "주거 지원", source: "central", id: "WLF00000001" }, {}, false);
     expect((await response).status).toBe(429);
     expect(fetch).not.toHaveBeenCalled();
+  });
+});
+
+
+describe("현재와 앞으로 접수하는 공고", () => {
+  const startsAt=Date.parse("2027-01-04T10:00:00+09:00")/1000;
+  const lh={...live, id:"0000061230", source:"lh" as const, status:"upcoming" as const, intakeBasis:"dated" as const, startsAt,
+    title:"정정공고, 임대주택", period:"2027.01.04 10:00 ~ 2027.01.04 17:00", validUntil:startsAt-1,
+    url:"https://apply.lh.or.kr/lhapply/apply/wt/wrtanc/selectWrtancInfo.do?panId=0000061230&ccrCnntSysDsCd=02&uppAisTpCd=05&aisTpCd=05&mi=1027"};
+  const youth={...lh, id:"A_20270101-1", source:"youth" as const,
+    url:"https://www.youthcenter.go.kr/youthPolicy/ythPlcyTotalSearch/ythPlcyDetail/A_20270101-1"};
+  it("시작과 유효 기한을 분리하고 시각만으로 예정 공고를 접수 중으로 바꾸지 않는다", () => {
+    expect(intakeTitle(lh)).toBe("접수 예정");
+    expect(currentIntake(lh,startsAt-2)).toBe(true);
+    expect(currentIntake(lh,startsAt-1)).toBe(false);
+    for(const bad of [{startsAt:undefined},{startsAt:startsAt-4},{validUntil:startsAt+1},{status:"open"},{intakeBasis:"event"}]){
+      expect(currentIntake({...lh,...bad},startsAt-2)).toBe(false);
+    }
+    const check={...lh,intakeBasis:"verify" as const,status:"conditional" as const,validUntil:startsAt+10};
+    expect(intakeTitle(check)).toBe("일정·잔여 확인");
+    expect(currentIntake(check,startsAt)).toBe(true);
+    expect(currentIntake({...check,status:"open"},startsAt)).toBe(false);
+  });
+  it("공고 식별자와 공식 상세 경로가 일치하고 신청 사이트를 신뢰할 수 있어야 한다", () => {
+    for(const row of [lh,youth]){
+      expect(noticeUrl(row)).toBe(row.url);
+      for(const url of [row.url+"?to=elsewhere", row.url.replace(".kr/",".kr.other/"),"javascript:test()"]){
+        expect(noticeUrl({...row,url})).toBeUndefined();
+      }
+      expect(noticeUrl({...row,id:"123"})).toBeUndefined();
+    }
+    expect(providerName(lh)).toBe("LH청약플러스");
+    expect(areaName({...lh,area:"금정구",locationText:"금정구 · 수영구"})).toBe("금정구 · 수영구");
+    expect(areaName({...youth,scope:"national"})).toBe("전국");
+    expect(officialSearch("lh","분양")?.href).toContain("mi=1027");
+    expect(applicationUrl("https://www.gov.kr/form?id=100")).toBeTruthy();
+    for(const bad of ["https://www.gov.kr/form?redirect=somewhere","https://www.gov.kr.invalid/form","https://www.gov.kr/../path","http://www.gov.kr/form"])
+      expect(applicationUrl(bad)).toBeUndefined();
+    expect(officePhone("031-790-6552")).toBe("tel:0317906552");
+    expect(officePhone("010-1234-5678")).toBeUndefined();
+  });
+  it("회차별로 대상이 다를 때 시간과 방법이 일치하는 경우에만 함께 표시한다", () => {
+    const s={start:startsAt,until:startsAt+3600,group:"일반공급",period:lh.period,method:"온라인"};
+    const result=groupedSessions([s,{...s,group:"청년"},{...s,method:"방문"},{...s,until:startsAt+7200}]);
+    expect(result).toHaveLength(3);
+    expect(result[0]!.groups).toEqual(["일반공급","청년"]);
+  });
+  it("캘린더는 UTC로 변환한 실제 시각이나 날짜만 기록하고 미정 기간과 캐시 기한은 제외한다", () => {
+    const now=startsAt-7200;
+    const data=applicationCalendar({...lh,title:"청년\nATTENDEE:foo"+"주택".repeat(60)},"일반",now)!;
+    expect(data).toContain("DTSTART:20270104T010000Z\r\n");
+    expect(data).not.toContain("DTEND");
+    expect(data).not.toContain("\r\nATTENDEE:");
+    expect(data.split("\r\n").every(line=>Buffer.byteLength(line)<=75)).toBe(true);
+    const dateOnly={...youth,startsAt:startsAt-36000,validUntil:startsAt-36000,period:"2027.1.4~2027.2.3"};
+    expect(applicationCalendar(dateOnly,"",startsAt-72000)).toContain("DTSTART;VALUE=DATE:20270104");
+    for(const period of ["2027.1월~3월(예정)","2027.01.04 09:00", "2027-01-02"]){
+      expect(applicationCalendar({...lh,period},"",now)).toBeUndefined();
+    }
+    expect(applicationCalendar(lh,"",startsAt)).toBeUndefined();
+  });
+  it("청년정책과 LH 상세 조회를 출처와 ID에 한정한다",async()=>{
+    for(const p of [lh,youth]){
+      const input={source:p.source,id:p.id};
+      const {fetch,response}=query("detail",input,{...live,...input});
+      expect((await response).status).toBe(200);
+      expect(JSON.parse(String(fetch.mock.calls[0]![1].body))).toEqual(input);
+      expect((await query("detail",input,{...live,...input,id:"99"}).response).status).toBe(404);
+      for(const id of ["../1","https://example.org","x".repeat(81), ...(p===lh?["a123","1".repeat(25)]:[])]){
+        const invalid=query("detail",{...input,id},{});
+        expect((await invalid.response).status).toBe(400);
+        expect(invalid.fetch).not.toHaveBeenCalled();
+      }
+    }
   });
 });

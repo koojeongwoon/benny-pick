@@ -25,6 +25,78 @@ describe("베니픽 공개 홈", async () => {
     expect(new URL(response.headers.get("location")!, response.url).href).toBe(url("/"));
   });
 
+  test.each([375,1280])("접수 예정 공고에서 유형별 일정과 공식 링크를 보고 시작 시각에 재검증한다 (%i)", async width => {
+    const page=await createPage(undefined,{viewport:{width,height:812}});
+    const opening=Date.parse("2027-01-04T10:00:00+09:00")/1000;
+    const item={...live, source:"lh",id:"0000061230", title:"[정정공고]시흥거모 A-10블록",
+      agency:"한국토지주택공사(LH)", locationText:"경기도 시흥시", status:"upcoming",
+      url:"https://apply.lh.or.kr/lhapply/apply/wt/wrtanc/selectWrtancInfo.do?panId=0000061230&ccrCnntSysDsCd=02&uppAisTpCd=05&aisTpCd=05&mi=1027",
+      intakeBasis:"dated",period:"2027.01.04 10:00 ~ 2027.01.04 17:00",
+      startsAt:opening,validUntil:opening,sessionCount:3,evidence:{method:"인터넷접수"}};
+    const slot={start:opening,until:opening+25200,group:"다자녀",period:item.period,method:"인터넷접수"};
+    const sessions=[slot,{...slot,group:"신혼부부"},{...slot,start:opening+86400,until:slot.until+86400,group:"일반공급",period:"2027.01.05 10:00 ~ 2027.01.05 17:00"}];
+    let searches=0,details=0;
+    await page.route("**/api/beta/**", route=>{
+      if(route.request().url().endsWith("/search")){
+        searches++;
+        return route.fulfill({json:{items:[item],answerMode:"source"}});
+      }
+      details++;
+      const intake=details===1?{}:{status:"open",validUntil:opening+3600};
+      return route.fulfill({json:{...item,...intake,method:slot.method, sessions, target:"",criteria:"",facts:[]}});
+    });
+    try{
+      await page.clock.install({time:new Date((opening-120)*1000)});
+      await page.goto(url("/"),{waitUntil:"hydration"});
+      await page.getByLabel("메시지").fill("시흥시 LH 공고");
+      await page.getByRole("button",{name:"보내기"}).click();
+      await page.getByText("접수 예정",{exact:true}).waitFor();
+      await page.getByText("유형별 일정 3건 보기").click();
+      await page.getByText("다자녀 · 신혼부부").waitFor();
+      await page.getByText("일반공급",{exact:true}).waitFor();
+      expect(await page.getByRole("button",{name:/캘린더/}).count()).toBe(2);
+      const pending=page.waitForEvent("download");
+      await page.getByRole("button",{name:/캘린더/}).first().click();
+      const file=await pending;
+      expect(file.suggestedFilename()).toBe("benny-lh-0000061230.ics");
+      await file.delete();
+      expect(await page.getByRole("link",{name:/LH청약플러스/}).getAttribute("href")).toBe(item.url);
+      expect(await page.locator("article").evaluate(node=>node.scrollWidth<=node.clientWidth)).toBe(true);
+      await page.clock.fastForward(121000);
+      await page.getByText("접수 기간 내",{exact:true}).waitFor();
+      expect(searches).toBe(1);
+      expect(details).toBe(2);
+      expect(await page.getByText("접수 예정",{exact:true}).count()).toBe(0);
+    }finally{await page.close();}
+  },30000);
+
+  test("온통청년 준비 서류와 공식 신청 기관을 안내하고, 검색 실패 시 공고 목록으로 연결한다",async()=>{
+    const page=await createPage(undefined,{viewport:{width:375,height:812}});
+    const row={...live,source:"youth",id:"youth-1",title:"취업 활동비",scope:"national",url:"https://www.youthcenter.go.kr/youthPolicy/ythPlcyTotalSearch/ythPlcyDetail/youth-1"};
+    let searches=0;
+    await page.route("**/api/beta/**",route=>route.request().url().endsWith("/search")
+      ?route.fulfill({json:{items:searches++===0?[row]:[],answerMode:"source"}})
+      :route.fulfill({json:{...row,method:"온라인",criteria:"",target:"청년",documents:"재학 증명서",applyUrl:"https://www.work24.go.kr/form",facts:[]}}));
+    try{
+      await page.goto(url("/"),{waitUntil:"hydration"});
+      const send=async (text:string)=>{
+        await page.getByLabel("메시지").fill(text);
+        await page.getByRole("button",{name:"보내기"}).click();
+      };
+      await send("온통청년 취업 활동비");
+      await page.getByText("신청 방법과 준비 서류").click();
+      await page.getByText("재학 증명서").waitFor();
+      expect(await page.getByRole("link",{name:/신청 기관/}).getAttribute("href")).toBe("https://www.work24.go.kr/form");
+      await send("서울 LH 접수중");
+      await page.getByRole("button",{name:"접수 예정까지 함께 검색"}).click();
+      await page.getByText("서울 LH",{exact:true}).waitFor();
+      await send("LH 청년 전세임대");
+      expect(await page.getByRole("link",{name:/LH 임대주택 공고/}).last().getAttribute("href")).toContain("mi=1026");
+      await send("온통청년 특별 사업");
+      expect(await page.getByRole("link",{name:/온통청년에서 정책 검색/}).getAttribute("href")).toBe("https://www.youthcenter.go.kr/youthPolicy/ythPlcyTotalSearch");
+    }finally{await page.close();}
+  },30000);
+
   test("키보드가 열리고 닫혀도 입력창이 보이는 화면 하단을 따라간다", async () => {
     const page = await createPage(undefined, {
       viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
