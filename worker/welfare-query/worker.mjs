@@ -1,4 +1,5 @@
 import { lookupPlan, explainResults } from "./chat.mjs";
+import { currentPolicy, currentResults } from "./intake.mjs";
 export { AIBudget } from "./ai-budget.mjs";
 
 const routes = new Map([["/api/beta/search", "/search"], ["/api/beta/detail", "/detail"]]);
@@ -66,19 +67,21 @@ export default {
       const response = await welfare(env, route, {...body,...query});
       if (response.status !== 200) return error([400, 404, 429].includes(response.status) ? response.status : 503);
       if (route === "/search") {
-        const result = await response.json();
+        const result = currentResults(await response.json());
         const intent = result.intent ?? plan?.intent;
         const needsArea = result.location?.choices?.length || result.location?.unresolved;
         if (needsArea) return Response.json({...result, intent}, {headers});
-        let explained = plan && Array.isArray(result.items)
+        let explained = plan && result.items.length > 0
           ? await explainResults(env, body.question, {...result, intent}, context).catch(() => null)
           : null;
         // An exact catalogue lookup should survive an empty model selection.
         if (intent === "exact_title" && result.items?.length && !explained?.items.length) explained = null;
-        return Response.json({...result, intent, ...explained, answerMode:explained && (explained.followUp || explained.reply || explained.items.some(p=>p.guidance)) ? "model" : "source",
-          keywords:plan ? JSON.parse(plan.decision).phrases : [], ...(context ? {context} : {})}, {headers});
+        // An application can close while the explanation is being generated.
+        return Response.json(currentResults({...result, intent, ...explained, answerMode:explained && (explained.followUp || explained.reply || explained.items.some(p=>p.guidance)) ? "model" : "source",
+          keywords:plan ? JSON.parse(plan.decision).phrases : [], ...(context ? {context} : {})}), {headers});
       }
-      return new Response(response.body, {headers});
+      const detail = currentPolicy(await response.json());
+      return detail ? Response.json(detail, {headers}) : error(404);
     } catch {
       return error(503);
     }

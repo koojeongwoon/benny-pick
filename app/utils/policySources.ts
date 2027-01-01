@@ -1,4 +1,26 @@
-export type GovernmentService = {
+export type Intake = {
+  status: 'open' | 'conditional';
+  intakeBasis: 'standing' | 'dated' | 'event';
+  period: string;
+  validUntil: number;
+};
+
+export const intakeLabel = {
+  standing: '상시 신청',
+  dated: '접수 기간 내',
+  event: '개인별 신청 기한',
+};
+
+export function intakeText(row: Intake) {
+  if (row.intakeBasis === 'standing') return '';
+  const text = row.period.trim().replace(/\s+/g, ' ');
+  // Some source XML joins the office, deadline and documents in one line.
+  // Only shorten a labelled clause. Keep the complete text in source details.
+  const match = text.match(/(?:신청|접수|청구)\s*(?:기한|기간|시기)\s*[:：]\s*(.+?)(?=\s*(?:구비서류|신청장소|제출서류|접수처|신청방법|지급방법)\s*[:：]|$)/);
+  return (match?.[1] || text).trim();
+}
+
+export type GovernmentService = Intake & {
   id: string;
   title: string;
   agency?: string;
@@ -16,7 +38,7 @@ export type PolicySource = {
   gov24?: GovernmentService;
 };
 
-export type GovernmentNotice = {
+export type GovernmentNotice = Intake & {
   id: string;
   title: string;
   agency: string;
@@ -24,7 +46,6 @@ export type GovernmentNotice = {
   benefit: string;
   target: string;
   criteria: string;
-  period: string;
   method: string;
 };
 

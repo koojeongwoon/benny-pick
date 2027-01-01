@@ -6,7 +6,8 @@ import { MODEL, lookupPlan } from "../worker/welfare-query/chat.mjs";
 
 afterEach(() => mock.restoreAll());
 
-const row = {id: "WLF00003269", title: "기존주택 전세임대주택 지원사업", status: "unknown",
+const live = {status:"open", intakeBasis:"standing", period:"상시 신청", validUntil: Math.floor(Date.now()/1000)+3600};
+const row = {...live, id: "WLF00003269", title: "기존주택 전세임대주택 지원사업",
   evidence:{benefit:"기존주택 전세임대 지원",method:"주민센터에 신청서 제출"},
   trace: {matches: [{field: "rdfs:label", word: "전세"}]}};
 
@@ -122,7 +123,7 @@ test("exact titles must appear in the request",async()=>{
 test("an exact Government24 title keeps the source even if the explainer selects no cards",async()=>{
   const title="장학금 지원";
   const {env,seen}=fakeEnv({decision:{...plan,intent:"exact_title",title},response:{cards:[],followUp:"어느 지역인가요?"}});
-  const item={id:"G01",title,source:"gov24",gov24:{id:"G01",scope:"unknown"},evidence:{benefit:"대학생 장학금"}};
+  const item={...live,id:"G01",title,source:"gov24",gov24:{...live,id:"G01",scope:"unknown"},evidence:{benefit:"대학생 장학금"}};
   const fetch = env.WELFARE.fetch;
   env.WELFARE.fetch = (url,options) => url.endsWith("/search")
     ? Promise.resolve(Response.json({items:[item],intent:"exact_title"})) : fetch(url,options);
