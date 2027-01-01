@@ -202,8 +202,11 @@ async function search(question:string,area='',previous=''){
     ? {...(result.context?profile.value:{}), ...interpret(question,asked.value?.field,true),grandparent:true}
     : {};
   location.value=result.location??(area?location.value:null);
-  items.value=result.items.map(p=>p.trace && result.retrieval
-    ? {...p,trace:{...p.trace,retrieval:result.retrieval}} : p);
+  const retrieval = result.retrieval?.planVersion===2
+    ? {...result.retrieval, terms:result.keywords, area:result.location?.label}
+    : result.retrieval;
+  items.value=result.items.map(p=>p.trace && retrieval
+    ? {...p,trace:{...p.trace,retrieval}} : p);
   refreshIntake();
   // Earlier cards stay expanded. The two source IDs and timestamps are part of the cache key.
   const reported=items.value.filter(p=>profile.value.grandparent&&(p.id==='WLF00001068'&&p.source==='central'||p.id==='WLF00002009'&&p.source==='regional'));
