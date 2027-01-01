@@ -2,9 +2,9 @@
 import { assess, benefitGuidance, interpret, type CardEvidence, type BenefitGuidance, type Check, type Profile, type Screen, type Prompt } from '~/utils/benefitChat';
 import { youthHousingGuide } from '~/utils/policyText';
 import type { LookupTrace } from '~/utils/lookupTrace';
-import { agencyName, areaName, bokjiroUrl, governmentUrl, type PolicySource } from '~/utils/policySources';
+import { agencyName, areaName, bokjiroUrl, governmentUrl, type PolicySource, type GovernmentNotice } from '~/utils/policySources';
 type Policy=CardEvidence & PolicySource & {title:string;status:string;checked:string;priority:string;trace?:LookupTrace};
-type Detail={target:string;criteria:string;benefit?:string;period?:string;method?:string;facts:{scope:string;quote:string;effect:string}[];screening?:Screen|null};
+type Detail={target:string;criteria:string;benefit?:string;period?:string;method?:string;agency?:string;gov24?:GovernmentNotice;facts:{scope:string;quote:string;effect:string}[];screening?:Screen|null};
 type Place={label?:string;city?:string;province?:string;choices?:string[];unresolved?:string};
 type Search={keywords?:string[];answerMode?:'source'|'model';context?:string;followUp?:string;items:Policy[];location?:Place|null;intent?:string;childAge?:number|null;reply?:{lead:string;evidenceId:string}|null};
 type Result={p:Policy;check?:Check;guidance:BenefitGuidance;periods:string[];youthHousing:boolean};
@@ -16,6 +16,8 @@ const lookupIntent=ref(''), previousKeywords=ref<string[]>([]);
 const childAge=ref<number|null>(null);
 const youthHousing=computed(()=>lookupIntent.value==='youth_housing');
 const details=reactive<Record<string,Detail>>({}), errors=reactive<Record<string,string>>({});
+const pending=new Map<string,Promise<void>>();
+let conversationId=0;
 const youthGuides=computed(()=>Object.fromEntries(Object.entries(details).map(([id, detail])=>[id,youthHousingGuide(detail.target)])));
 const edit=ref<HTMLInputElement>(), conversation=ref<HTMLElement>();
 const shell=ref<HTMLElement>(), feed=ref<HTMLElement>();
@@ -39,7 +41,7 @@ onMounted(() => {
     viewport.removeEventListener('scroll', fitViewport);
   });
 });
-const key=(p:Policy)=>p.source+'/'+p.id+'/'+p.checked;
+const key=(p:Policy)=>[p.source,p.id,p.checked,p.gov24?.id,p.gov24?.checked].join('/');
 const examples=['용인에서 중학생 손녀를 키워요','천안에서 손자를 키우고 있어요','청년 주거 지원이 궁금해요'];
 const rank=computed(()=>items.value.map(p=>{
   const s=details[key(p)]?.screening;
@@ -53,11 +55,17 @@ const bot=(text:string)=>messages.value.push({who:'bot',text});
 function failure(e:unknown){
   return (e as {statusCode?:number})?.statusCode===429?'잠시 요청이 몰렸어요. 잠시 후 다시 시도해 주세요.':'지금 사업 정보를 가져올 수 없어요. 잠시 후 다시 시도해 주세요.';
 }
-async function detail(p:Policy){
+function detail(p:Policy){
   const id=key(p); if(details[id]) return;
+  if(pending.has(id)) return pending.get(id);
   delete errors[id];
-  try{details[id]=await $fetch<Detail>('/api/beta/detail',{method:'POST',body:{source:p.source,id:p.id},retry:0});}
-  catch(e){errors[id]=failure(e);}
+  const current=conversationId;
+  const request=$fetch<Detail>('/api/beta/detail',{method:'POST',body:{source:p.source,id:p.id},retry:0})
+    .then(data=>{if(current===conversationId) details[id]=data;})
+    .catch(e=>{if(current===conversationId) errors[id]=failure(e);})
+    .finally(()=>{if(current===conversationId) pending.delete(id);});
+  pending.set(id,request);
+  return request;
 }
 function showResults(){
   if (!items.value.length) return;
@@ -94,7 +102,7 @@ async function search(question:string,area='',previous=''){
     ? {...(result.context?profile.value:{}), ...interpret(question,asked.value?.field,true),grandparent:true}
     : {};
   location.value=result.location??(area?location.value:null);items.value=result.items;
-  for(const k of Object.keys(details))delete details[k];
+  // Earlier cards stay expanded. The two source IDs and timestamps are part of the cache key.
   const reported=result.items.filter(p=>profile.value.grandparent&&(p.id==='WLF00001068'&&p.source==='central'||p.id==='WLF00002009'&&p.source==='regional'));
   const firstHousing=youthHousing.value?result.items.slice(0,2):[];
   await Promise.all([...new Set([...reported,...firstHousing])].map(detail));
@@ -105,6 +113,8 @@ async function search(question:string,area='',previous=''){
   return result.followUp;
 }
 function reset(){
+  conversationId++;
+  pending.clear();
   profile.value={};messages.value=[];items.value=[];topic.value='';asked.value=undefined;choices.value=[];location.value=null;draft.value='';
   lookupIntent.value='';previousKeywords.value=[];
   childAge.value=null;
@@ -173,8 +183,14 @@ async function send(input=draft.value){
                   <a v-if="bokjiroUrl(p)" :href="bokjiroUrl(p)" target="_blank" rel="noopener noreferrer">복지로에서 사업 확인 ↗</a>
                   <a v-if="governmentUrl(p)" :href="governmentUrl(p)" target="_blank" rel="noopener noreferrer">정부24에서 사업 확인 ↗</a>
                 </div>
+                <details v-if="p.source!=='gov24' && p.gov24" @toggle="($event.target as HTMLDetailsElement).open && detail(p)">
+                  <summary>두 출처 지원 내용 비교</summary>
+                  <p v-if="errors[key(p)]">{{ errors[key(p)] }} <button @click="detail(p)">다시 조회</button></p>
+                  <ChatPolicyComparison v-else-if="details[key(p)]" :detail="details[key(p)]!" :government-id="p.gov24.id" />
+                  <p v-else role="status">두 출처의 안내를 불러오고 있어요…</p>
+                </details>
                 <details @toggle="($event.target as HTMLDetailsElement).open && detail(p)">
-                  <summary>지원 조건 자세히 보기</summary>
+                  <summary>{{ p.gov24 && p.source!=='gov24' ? '복지로 지원 조건 자세히 보기' : '지원 조건 자세히 보기' }}</summary>
                   <ul v-if="check?.reasons.length"><li v-for="reason in check.reasons" :key="reason">{{ reason }}</li></ul>
                   <p v-if="errors[key(p)]">{{ errors[key(p)] }} <button @click="detail(p)">다시 조회</button></p>
                   <div v-else-if="details[key(p)]" class="policy-detail">
