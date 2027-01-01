@@ -17,6 +17,28 @@ function welfare(env, route, body) {
   });
 }
 
+// The model may repeat a city in keywords. A city belongs to coverage,
+// not a standalone reason to match the title or the responsible agency.
+function narrowTerms(query, area) {
+  if (!area || !query.decision || query.intent === "exact_title") return false;
+  const decision = JSON.parse(query.decision);
+  if (!decision.phrases.length) return false;
+  const names = new Set([area.replace(/\s/g, "")]);
+  for (const name of area.split(/\s+/)) {
+    names.add(name);
+    const short = name.replace(/(?:특별자치시|특별자치도|광역시|특별시|시|도|군|구)$/, "");
+    if (short.length >= 2) {
+      names.add(short);
+      if (/[시도]$/.test(name)) names.add(short + name.at(-1));
+    }
+    if (/^(?:충청|경상|전라)[남북]도$/.test(name)) names.add(name[0]+name[2]);
+  }
+  const terms = decision.phrases.filter(t => !names.has(t.replace(/\s/g, "")));
+  if (terms.length === decision.phrases.length || (!terms.length && !decision.concepts.length)) return false;
+  query.decision = JSON.stringify({...decision,phrases:terms});
+  return true;
+}
+
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
@@ -66,13 +88,22 @@ export default {
         query.intent = literal.length >= 2 && literal.length <= 30 ? "general" : "exact_title";
         query.decision = JSON.stringify({concepts:[], phrases:query.intent === "general" ? [literal] : []});
       }
+      if (plan) narrowTerms(query, query.area || body.area);
       const response = await welfare(env, route, {...body,...query});
       if (response.status !== 200) return error([400, 404, 429].includes(response.status) ? response.status : 503);
       if (route === "/search") {
-        const result = currentResults(await response.json());
+        let result = currentResults(await response.json());
         const intent = result.intent ?? plan?.intent;
         const needsArea = result.location?.choices?.length || result.location?.unresolved;
         if (needsArea) return Response.json({...result, intent}, {headers});
+        // When only the catalogue identified the area, redo the bounded keyword
+        // lookup once, without paying for another routing decision or losing good
+        // matches beyond the first six cards.
+        if (plan && narrowTerms(query, result.location?.label)) {
+          const refined = await welfare(env, route, {...body,...query});
+          if (!refined.ok) return error(503);
+          result = currentResults(await refined.json());
+        }
         // A model may drop future opportunities or imply that registration is already open.
         let explained = plan && result.items.length > 0 && !result.items.some(useSourceSchedule)
           ? await explainResults(env, body.question, {...result, intent}, context).catch(() => null)
@@ -81,7 +112,7 @@ export default {
         if (intent === "exact_title" && result.items?.length && !explained?.items.length) explained = null;
         // An application can close while the explanation is being generated.
         return Response.json(currentResults({...result, intent, ...explained, answerMode:explained && (explained.followUp || explained.reply || explained.items.some(p=>p.guidance)) ? "model" : "source",
-          keywords:plan ? JSON.parse(plan.decision).phrases : [], ...(context ? {context} : {})}), {headers});
+          keywords:plan ? JSON.parse(query.decision).phrases : [], ...(context ? {context} : {})}), {headers});
       }
       const detail = currentPolicy(await response.json());
       if (!detail || (detail.id && detail.id !== body.id) || (detail.source && detail.source !== body.source)) return error(404);
