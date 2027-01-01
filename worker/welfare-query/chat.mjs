@@ -1,6 +1,6 @@
 import { reserveAI, settleAI } from "./ai-budget.mjs";
 import { noticePlatform } from "./intake.mjs";
-import { checkedPlan, followUpInstructions, instructions, operations, planSchema } from "./lookup-plan.mjs";
+import { checkedPlan, followUpInstructions, instructions, operations, planSchema, priorSource } from "./lookup-plan.mjs";
 
 export const MODEL = "gpt-5.4-mini";
 const RESPONSES_URL = "https://api.openai.com/v1/responses";
@@ -103,7 +103,7 @@ export async function lookupPlan(env, question, area, previousArea, previousInte
     const task = input.previousQuestion ? {
       scope, criteria, concepts, operations:catalog.operations,
       previous:{question:input.previousQuestion, area:input.previousArea, intent:previousIntent,
-        keywords:input.previousKeywords, phase:previousPhase, source:noticePlatform(input.previousQuestion)||""},
+        keywords:input.previousKeywords, phase:previousPhase, source:priorSource(input)},
       area:input.area, source:named||"", question:input.question,
     } : {...input, operations:catalog.operations, source:named||""};
     const prompt = input.previousQuestion ? instructions + followUpInstructions : instructions;

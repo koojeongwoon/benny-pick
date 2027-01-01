@@ -597,7 +597,7 @@ test("follow-up source and time evidence stay separate from the current region",
   const input=JSON.parse(seen.llm[0].input.input);
   assert.equal(input.question,question);
   assert.equal(input.previous.question,previousQuestion);
-  assert.equal(input.previous.source,"lh");
+  assert.equal(input.previous.source,"LH");
   assert.equal(input.previous.area,previousArea);
   assert.equal(input.previous.phase,"upcoming");
   assert(!Object.hasOwn(input,"previousQuestion"));
@@ -646,4 +646,25 @@ test("the model may reuse a known phase or select a new one but never both",asyn
   }
   assert.equal((await worker.fetch(searchRequest({...message,previousPhase:"other"}),env)).status,400);
   assert.equal(seen.llm.length,1);
+});
+
+test("carried source IDs and known terms are schema choices tied to previous evidence",async()=>{
+  const current={notices:[{area:"시흥시"},{request:"는?"}],intent:"general",continues:true};
+  const carried=[{source:"LH"},{must:"매입임대",concepts:[]}];
+  const {env,seen}=routedEnv({...current,carried});
+  const check=env=>lookupPlan(env,"시흥시는?","","서울","","서울 엘에이치 매입 임대",["매입임대"]);
+  const next=await check(env);
+  assert.equal(next.question,"LH 시흥시는?");
+  const defs=seen.llm[0].input.text.format.schema.$defs;
+  assert.deepEqual(defs.sourcePrior.properties.source.enum,["LH"]);
+  assert.deepEqual(defs.mustWithCodesPrior.properties.must.enum,["매입임대"]);
+  assert.deepEqual(JSON.parse(next.decision).phrases,["매입임대"]);
+  for (const bad of [[{source:"온통청년"},carried[1]],[carried[0],{must:"매입",concepts:[]}]]) {
+    assert.deepEqual(await check(routedEnv({...current,carried:bad}).env),{invalidPlan:true});
+  }
+  const broad = routedEnv({...current,carried:[{source:"LH"}]});
+  assert.equal((await lookupPlan(broad.env,"시흥시는?","","서울","","서울 LH 공고")).area,"시흥시");
+  assert(!broad.seen.llm[0].input.text.format.schema.$defs.mustWithCodesPrior?.properties.must.enum);
+  const invented = routedEnv({...current,carried:[{source:"LH"},{must:"공고",concepts:[]}]});
+  assert.deepEqual(await lookupPlan(invented.env,"시흥시는?","","서울","","서울 LH 공고"),{invalidPlan:true});
 });
