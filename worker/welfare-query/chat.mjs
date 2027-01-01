@@ -79,7 +79,7 @@ keywords는 분류가 충분하면 빈 배열이다. 분류만으로 구별되�
 지역이 없어도 전국과 지역 예시를 검색할 수 있다. 현재와 이전 질문에 복지 관련 단서가 전혀 없을 때만 clarify에 질문을 넣어라.
 정식 사업명을 명시하면 exact_title이고 title에 원문 사업명을 복사한다. area는 명시된 지역, childAge는 명시된 자녀의 만 나이만 넣는다. 비어있는 값은 "", [], 나이 미상은 -1.`;
 
-export async function lookupPlan(env, question, area, previousArea, previousIntent = "", previousQuestion = "", previousKeywords = []) {
+export async function lookupPlan(env, question, area, previousArea, previousIntent = "", previousQuestion = "", previousKeywords = [], previousPhase = "any") {
   if (!env.OPENAI_API_KEY) return null;
   let catalog;
   try {
@@ -99,10 +99,11 @@ export async function lookupPlan(env, question, area, previousArea, previousInte
   if (catalog.operations) {
     if (catalog.planVersion !== 2 || !operations.every(key=>typeof catalog.operations[key]==="string")
         || !["all","any"].every(k=>typeof catalog.keywordModes?.[k]==="string")) return null;
+    if (input.previousQuestion) input.previousPhase=previousPhase;
     const task = input.previousQuestion ? {
       scope, criteria, concepts, operations:catalog.operations,
       previous:{question:input.previousQuestion, area:input.previousArea, intent:previousIntent,
-        keywords:input.previousKeywords, source:noticePlatform(input.previousQuestion)||""},
+        keywords:input.previousKeywords, phase:previousPhase, source:noticePlatform(input.previousQuestion)||""},
       area:input.area, source:named||"", question:input.question,
     } : {...input, operations:catalog.operations, source:named||""};
     const prompt = input.previousQuestion ? instructions + followUpInstructions : instructions;

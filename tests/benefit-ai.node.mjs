@@ -585,10 +585,10 @@ test("a conversational request preserves the literal quote, particles, punctuati
 });
 
 test("follow-up source and time evidence stay separate from the current region",async()=>{
-  const {env,seen}=routedEnv({notices:[{area:"시흥시"},{request:"는?"}],carried:[{source:"LH"},{upcoming:"접수 예정"}],
+  const {env,seen}=routedEnv({notices:[{area:"시흥시"},{request:"는?"}],carried:[{source:"LH"}],keepPhase:true,
     intent:"general",continues:true},{source:"lh"});
   const question="시흥시는?",previousQuestion="서울 LH 접수 예정",previousArea="서울특별시";
-  const out=await (await worker.fetch(searchRequest({question,previousQuestion,previousArea}),env)).json();
+  const out=await (await worker.fetch(searchRequest({question,previousQuestion,previousArea,previousPhase:"upcoming"}),env)).json();
   assert.equal(out.retrieval.by,"model");
   assert.equal(out.retrieval.phase,"upcoming");
   assert.equal(seen.search[0].area,"시흥시");
@@ -599,6 +599,7 @@ test("follow-up source and time evidence stay separate from the current region",
   assert.equal(input.previous.question,previousQuestion);
   assert.equal(input.previous.source,"lh");
   assert.equal(input.previous.area,previousArea);
+  assert.equal(input.previous.phase,"upcoming");
   assert(!Object.hasOwn(input,"previousQuestion"));
 });
 
@@ -626,4 +627,23 @@ test("follow-up inputs use masked context and keep request-only identifiers out 
   assert.deepEqual(prior.keywords,["[이메일]"]);
   const invalid=routedEnv({terms:[{area:"대구"}],intent:"general",continues:true,carried:[{must:"[이메일]"}]});
   assert.deepEqual(await lookupPlan(invalid.env,"대구","","","",privateMail),{invalidPlan:true});
+});
+
+test("the model may reuse a known phase or select a new one but never both",async()=>{
+  const message={question:"그럼 접수 예정인 것만 보여줘",previousQuestion:"서울 LH 접수 중만",previousArea:"서울특별시",previousPhase:"open"};
+  const lookup={notices:[{upcoming:message.question}],intent:"general",continues:true,carried:[{source:"LH"}],keepPhase:false};
+  const {env,seen}=routedEnv(lookup);
+  const out=await (await worker.fetch(searchRequest(message),env)).json();
+  assert.equal(out.retrieval.phase,"upcoming");
+  assert.equal(seen.search.length,1);
+  assert.equal(seen.llm.length,1);
+  assert(!("previousPhase" in seen.search[0]));
+  for (const change of [{keepPhase:true},{keepPhase:"yes"},{keepPhase:undefined},
+    {carried:[{source:"LH"},{open:"접수 중"}]},{continues:false,keepPhase:true,carried:[]}]){
+    const invalid=routedEnv({...lookup,...change});
+    const rejected=await (await worker.fetch(searchRequest(message),invalid.env)).json();
+    assert.equal(rejected.retrieval.by,"literal");
+  }
+  assert.equal((await worker.fetch(searchRequest({...message,previousPhase:"other"}),env)).status,400);
+  assert.equal(seen.llm.length,1);
 });

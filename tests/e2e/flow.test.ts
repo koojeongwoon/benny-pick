@@ -70,6 +70,35 @@ describe("베니픽 공개 홈", async () => {
     }finally{await page.close();}
   },30000);
 
+  test.each([375,1280])("후속 질문은 직전 검색의 접수 시기를 전달하고 새 대화에서는 지운다 (%i)",async width=>{
+    const page=await createPage(undefined,{viewport:{width,height:840}});
+    const sent:{question:string;previousPhase?:string;previousQuestion?:string}[]=[];
+    await page.route("**/api/beta/search",r=>{
+      sent.push(r.request().postDataJSON());
+      const phase=sent.length===1?"open":"upcoming";
+      return r.fulfill({json:{items:[],retrieval:{by:"model",planVersion:2,operation:"notices",phase,concepts:[],conceptLabels:[]},
+        location:{label:"서울특별시"},followUp:"조건을 변경할 수 있어요."}});
+    });
+    async function ask(input:string){
+      await page.getByLabel("메시지").fill(input);
+      const done=page.waitForResponse(r=>r.url().endsWith("/api/beta/search"));
+      await page.getByRole("button",{name:"보내기"}).click();
+      await done;
+      await page.getByText("조건을 변경할 수 있어요.",{exact:true}).last().waitFor({timeout:5000});
+    }
+    try{
+      await page.goto(url("/"),{waitUntil:"hydration"});
+      await ask("서울 LH 접수 중만");
+      await ask("그럼 예정인 건?");
+      await ask("시흥에서는?");
+      await page.getByRole("button",{name:"새 대화"}).click();
+      await ask("학자금대출 이자");
+      expect(sent.map(s=>s.previousPhase)).toEqual([undefined,"open","upcoming",undefined]);
+      expect(sent[1]?.previousQuestion).toBe("서울 LH 접수 중만");
+      expect(sent[3]?.previousQuestion).toBe("");
+    }finally{await page.close();}
+  },30000);
+
   test.each([375,1280])("조회 근거에서 지역, 필수어와 접수 시기를 확인한다 (%i)",async width=>{
     const page=await createPage(undefined,{viewport:{width,height:860}});
     const item={...live,id:"571000000190",title:"청주시 청년 전세자금 대출이자 지원",source:"gov24",area:"청주시",

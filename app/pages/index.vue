@@ -16,6 +16,7 @@ useHead({title:'베니픽 | 우리 집 복지 찾기',htmlAttrs:{lang:'ko'}});
 const draft=ref(''), messages=ref<Line[]>([]), loading=ref(false), items=ref<Policy[]>([]), location=ref<Place|null>(null);
 const profile=ref<Profile>({}), topic=ref(''), asked=ref<Prompt>(), choices=ref<string[]>([]);
 const lookupIntent=ref(''), previousKeywords=ref<string[]>([]);
+const previousPhase=ref<RetrievalPlan['phase']>();
 const childAge=ref<number|null>(null);
 const youthHousing=computed(()=>lookupIntent.value==='youth_housing');
 const details=reactive<Record<string,Detail>>({}), errors=reactive<Record<string,string>>({});
@@ -191,10 +192,11 @@ function follow(){
 async function search(question:string,area='',previous=''){
   const result=await $fetch<Search>('/api/beta/search',{method:'POST',body:{
     question:question.slice(0,100), previousQuestion:topic.value.slice(0,100),previousKeywords:previousKeywords.value, area, previousArea:previous.slice(0,25),
-    previousChildcare:lookupIntent.value==='childcare', previousChildAge:childAge.value,
+    previousPhase:previousPhase.value, previousChildcare:lookupIntent.value==='childcare', previousChildAge:childAge.value,
   },retry:0});
   topic.value=result.context||question;
   previousKeywords.value=result.keywords??[];
+  previousPhase.value=result.retrieval?.planVersion===2 ? result.retrieval.phase : undefined;
   lookupIntent.value=result.intent||'';
   childAge.value=result.childAge??null;
   // Only evaluate the separately verified household conditions after model routing.
@@ -235,7 +237,7 @@ function reset(){
   window.clearTimeout(expiryTimer);
   pending.clear();checking.clear();
   profile.value={};messages.value=[];items.value=[];topic.value='';asked.value=undefined;choices.value=[];location.value=null;draft.value='';
-  lookupIntent.value='';previousKeywords.value=[];
+  lookupIntent.value='';previousKeywords.value=[];previousPhase.value=undefined;
   childAge.value=null;
   for(const k of Object.keys(details)) delete details[k];
   for(const k of Object.keys(errors)) delete errors[k];

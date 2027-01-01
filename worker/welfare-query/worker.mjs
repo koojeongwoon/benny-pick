@@ -56,12 +56,14 @@ export default {
     const client = request.headers.get("CF-Connecting-IP");
     if (!client || !(await env.QUERY_LIMIT.limit({key: client})).success) return error(429);
 
-    let body, previousQuestion = "", previousKeywords = [];
+    let body, previousQuestion = "", previousKeywords = [], previousPhase = "any";
     try {
       const input = await request.json();
       if (route === "/search") {
         previousQuestion = input.previousQuestion ?? "";
         previousKeywords = input.previousKeywords ?? [];
+        previousPhase = input.previousPhase ?? "any";
+        if (!["any","open","upcoming"].includes(previousPhase)) return error(400);
         if (!Array.isArray(previousKeywords) || previousKeywords.length > 4 ||
             !previousKeywords.every(t => typeof t === "string" && t.length >= 2 && t.length <= 30 && !/[\x00-\x1f\x7f]/.test(t))) return error(400);
         if (typeof previousQuestion !== "string" || previousQuestion.length > 100) return error(400);
@@ -84,7 +86,7 @@ export default {
       const byId = route === "/search" && noticePlatform(body.question) === "lh"
         && /(?:^|\D)(?!(?:19|20)\d{6}(?!\d))\d{8,24}(?!\d)/.test(body.question);
       const proposal = route === "/search" && !byId
-        ? await lookupPlan(env, body.question, body.area, body.prior_area, body.prior_intent, previousQuestion, previousKeywords)
+        ? await lookupPlan(env, body.question, body.area, body.prior_area, body.prior_intent, previousQuestion, previousKeywords, previousPhase)
         : null;
       const plan = proposal?.invalidPlan ? null : proposal;
       if (plan?.clarify) return Response.json({items:[], followUp:plan.clarify}, {headers});
