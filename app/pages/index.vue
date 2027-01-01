@@ -3,7 +3,7 @@ import { assess, benefitGuidance, interpret, type CardEvidence, type BenefitGuid
 import { youthHousingGuide } from '~/utils/policyText';
 import type { LookupTrace } from '~/utils/lookupTrace';
 import { currentIntake } from '../../worker/welfare-query/intake.mjs';
-import { agencyName, areaName, bokjiroUrl, governmentUrl, intakeLabel, intakeText, type Intake, type PolicySource, type GovernmentNotice } from '~/utils/policySources';
+import { applicationFields, sameIntake, agencyName, areaName, bokjiroUrl, governmentUrl, intakeLabel, intakeText, type Intake, type PolicySource, type GovernmentNotice } from '~/utils/policySources';
 type Policy=CardEvidence & PolicySource & Intake & {title:string;checked:string;priority:string;trace?:LookupTrace};
 type Detail=Intake & {checked:string;target:string;criteria:string;benefit?:string;method?:string;agency?:string;gov24?:GovernmentNotice;facts:{scope:string;quote:string;effect:string}[];screening?:Screen|null};
 type Place={label?:string;city?:string;province?:string;choices?:string[];unresolved?:string};
@@ -104,8 +104,7 @@ function detail(p:Policy){
   const request=$fetch<Detail>('/api/beta/detail',{method:'POST',body:{source:p.source,id:p.id},retry:0})
     .then(data=>{
       if(current!==conversationId) return;
-      if(!currentIntake(data) || data.checked!==p.checked || data.period!==p.period ||
-         data.intakeBasis!==p.intakeBasis || data.validUntil!==p.validUntil){
+      if(!currentIntake(data) || !sameIntake(p,data)){
         refreshIntake(id);
         return;
       }
@@ -231,7 +230,7 @@ async function send(input=draft.value){
                 <div v-if="guidance.length" class="guidance">
                   <section v-for="part in guidance" :key="part.title">
                     <h3>{{ part.title }}</h3>
-                    <p>{{ part.text }}</p>
+                    <p>{{ part.title==='신청 방법 원문' ? applicationFields(part.text) : part.text }}</p>
                     <details v-if="part.quote && part.quote!==part.text" class="evidence">
                       <summary>근거 원문</summary>
                       <blockquote>{{ part.quote }}</blockquote>
@@ -245,7 +244,7 @@ async function send(input=draft.value){
                 <details v-if="p.source!=='gov24' && p.gov24" @toggle="($event.target as HTMLDetailsElement).open && detail(p)">
                   <summary>두 출처 지원 내용 비교</summary>
                   <p v-if="errors[key(p)]">{{ errors[key(p)] }} <button @click="detail(p)">다시 조회</button></p>
-                  <ChatPolicyComparison v-else-if="details[key(p)]" :detail="details[key(p)]!" :government-id="p.gov24.id" />
+                  <ChatPolicyComparison v-else-if="details[key(p)]" :detail="details[key(p)]!" :government="p.gov24" />
                   <p v-else role="status">두 출처의 안내를 불러오고 있어요…</p>
                 </details>
                 <details @toggle="($event.target as HTMLDetailsElement).open && detail(p)">
@@ -256,11 +255,11 @@ async function send(input=draft.value){
                     <section v-if="p.source==='gov24' && details[key(p)]!.benefit">
                       <h3>지원 내용 원문</h3><p>{{ details[key(p)]!.benefit }}</p>
                     </section>
-                    <section v-if="details[key(p)]!.period">
-                      <h3>신청 기한 원문</h3><p>{{ details[key(p)]!.period }}</p>
+                    <section v-if="details[key(p)]!.period && details[key(p)]!.period!==details[key(p)]!.method">
+                      <h3>신청 기한 원문</h3><p>{{ applicationFields(details[key(p)]!.period) }}</p>
                     </section>
                     <section v-if="details[key(p)]!.method && details[key(p)]!.method!=='직접입력'">
-                      <h3>신청 방법</h3><p>{{ details[key(p)]!.method }}</p>
+                      <h3>신청 방법</h3><p>{{ applicationFields(details[key(p)]!.method) }}</p>
                     </section>
                     <template v-if="youthHousing && youthGuides[key(p)]">
                       <dl v-if="youthGuides[key(p)]!.priorities.length" class="priorities">
@@ -350,7 +349,7 @@ input{flex:1;min-width:0;font-size:16px;border:0;border-radius:8px}form button{b
 .withdrawn{font-size:.93rem;line-height:1.5;color:#415865}
 .policy details,.more ul{margin-top:10px}
 .policy details{border-top:1px solid #e5edf2;padding-top:10px}
-.policy details p{white-space:pre-line}
+.policy details p,.guidance p{white-space:pre-line}
 summary,a{color:#155fa9;font-weight:650;cursor:pointer}
 .sources{margin-top:12px;column-gap:16px;font-size:.92rem}
 .sources a{padding:5px 0}

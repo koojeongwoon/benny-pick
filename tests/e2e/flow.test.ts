@@ -57,11 +57,12 @@ describe("베니픽 공개 홈", async () => {
 
   test.each([
     {joined:true, linked:true, width:375}, {joined:false, linked:false, width:375},
+    {joined:true, linked:false, width:1280, changed:true},
     {joined:true, linked:true, width:1280}, {joined:true, linked:false, width:375},
-  ])("출처별 링크와 상세를 구분한다 (통합 $joined, 연결 $linked, 너비 $width)", async ({joined,linked,width}) => {
+  ])("출처별 링크와 상세를 구분한다 (통합 $joined, 연결 $linked, 너비 $width)", async ({joined,linked,width,changed}) => {
     const page = await createPage(undefined, { viewport: { width, height: 812 } });
     const serviceUrl = "https://plus.gov.kr/portal/benefitV2/benefitTotalSrvcList/benefitSrvcDtl?svcSeq=23&bnefType=all&svcId=G1";
-    const gov24 = { ...live, id:"G1", title:"난방비 지원", agency:"서울특별시 송파구", department:"복지과", scope:"regional", url:serviceUrl };
+    const gov24 = { ...live, ...(joined ? {intakeBasis:"event", status:"conditional", period:"전입일부터 3개월 이내"} : {}), id:"G1", title:"난방비 지원", agency:"서울특별시 송파구", department:"복지과", scope:"regional", url:serviceUrl };
     const item = { ...live, id:joined?"WLF00000001":"G1", source:joined?"regional":"gov24",
       title:joined?"송파구 난방비 지원사업":"난방비 지원", province:"서울특별시", area:"송파구", gov24,
       evidence:{benefit:"겨울 난방비 지급"}, priority:"12", trace:{source:"gov24", evidence:[], points:[], matches:[]} };
@@ -71,7 +72,7 @@ describe("베니픽 공개 홈", async () => {
       requests.push(route.request().postDataJSON());
       return route.fulfill({ json:{...live,target:"송파구 거주 가구",criteria:"",period:"연중",benefit:"난방비 일부 지급",facts:[],
         agency:"송파구청 복지과",
-        gov24:joined ? {...gov24, id:linked?"G1":"G2", benefit:"동절기 난방비 보조", period:"매년 11월", method:"주민센터 방문", target:"관내 저소득 가구", criteria:""} : undefined} });
+        gov24:joined ? {...gov24, id:linked||changed?"G1":"G2", checked:changed?"2025-01-01T00:00:00Z":live.checked, benefit:"동절기 난방비 보조", method:"주민센터 방문", target:"관내 저소득 가구", criteria:""} : undefined} });
     });
     try {
       await page.goto(url("/"), { waitUntil:"hydration" });
@@ -87,7 +88,7 @@ describe("베니픽 공개 홈", async () => {
         await compare.click();
         await page.getByText("송파구청 복지과").waitFor();
         if (linked) {
-          await page.getByText("매년 11월").waitFor();
+          await page.getByText("전입일부터 3개월 이내").waitFor();
           await page.getByText("주민센터 방문").waitFor();
           await page.getByText("동절기 난방비 보조").waitFor();
           await page.getByText("정부24 지원 대상과 선정 기준").click();
@@ -109,7 +110,7 @@ describe("베니픽 공개 홈", async () => {
         await page.getByLabel("메시지").fill("송파구 겨울철 난방비");
         await page.getByRole("button", { name:"보내기" }).click();
         await page.locator("article").nth(1).waitFor();
-        expect(await page.locator("article").first().getByText("매년 11월").isVisible()).toBe(true);
+        expect(await page.locator("article").first().getByText("전입일부터 3개월 이내").isVisible()).toBe(true);
         await page.locator("article").nth(1).getByText("두 출처 지원 내용 비교").click();
         await page.locator("article").nth(1).getByText("동절기 난방비 보조").waitFor();
         expect(requests).toHaveLength(1);
@@ -123,10 +124,10 @@ describe("베니픽 공개 홈", async () => {
     const page = await createPage(undefined, { viewport:{width,height:812} });
     const instant = Date.now();
     const soon = Math.floor(instant/1000) + 75;
-    const deadline = "신청장소: 행정복지센터 신청기간: 출생일로부터 1년 이내 신청구비서류: 통장사본";
+    const deadline = "신청장소: 행정복지센터에 신청신청기간: 출생일로부터 1년이내 신청구비서류: 통장사본";
     const base = {...live, source:"regional", province:"경기도", area:"하남시"};
     const items = [
-      {...base, id:"WLF00000001", title:"출산장려금", status:"conditional", intakeBasis:"event", period:deadline, validUntil:soon},
+      {...base, id:"WLF00000001", title:"출산장려금", status:"conditional", intakeBasis:"event", period:deadline, evidence:{method:deadline}, validUntil:soon},
       {...base, id:"WLF00000002", title:"이사비", intakeBasis:"dated", period:"2027.1.1 ~ 2027.1.31"},
       {...base, id:"WLF00000003", title:"종료된 정책", validUntil:1},
       {...base, id:"WLF00000004", title:"미확인 정책", status:"unknown"},
@@ -141,6 +142,7 @@ describe("베니픽 공개 홈", async () => {
       await page.getByRole("button",{name:"보내기"}).click();
       await page.getByText("개인별 신청 기한",{exact:true}).waitFor();
       expect(await page.getByText("출생일로부터 1년 이내 신청",{exact:true}).count()).toBe(1);
+      expect(await page.locator(".guidance p").first().innerText()).toBe("신청장소: 행정복지센터에 신청\n신청기간: 출생일로부터 1년이내 신청\n구비서류: 통장사본");
       expect(await page.getByText("접수 기간 내",{exact:true}).count()).toBe(1);
       expect(await page.locator("article").count()).toBe(2);
       expect(await page.getByText("아이를 위한 사업을 찾았어요.").count()).toBe(1);

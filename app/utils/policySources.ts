@@ -11,13 +11,26 @@ export const intakeLabel = {
   event: '개인별 신청 기한',
 };
 
+// XML sources sometimes concatenate several fields without any line breaks.
+// Preserve the words and punctuation of the original, even in the expanded view.
+export function applicationFields(raw?: string) {
+  return (raw ?? '').replace(/(\S)[ \t]*(?=(?:(?:신청|접수|청구)\s*(?:기한|기간|시기|장소|방법)|구비\s*서류|제출\s*서류|접수처|지급\s*방법)[ \t]*[:：])/g, '$1\n');
+}
+
+export function sameIntake(a: Intake & { checked: string }, b: Intake & { checked: string }) {
+  return a.checked === b.checked && a.period === b.period && a.status === b.status
+    && a.intakeBasis === b.intakeBasis && a.validUntil === b.validUntil;
+}
+
 export function intakeText(row: Intake) {
   if (row.intakeBasis === 'standing') return '';
   const text = row.period.trim().replace(/\s+/g, ' ');
   // Some source XML joins the office, deadline and documents in one line.
   // Only shorten a labelled clause. Keep the complete text in source details.
   const match = text.match(/(?:신청|접수|청구)\s*(?:기한|기간|시기)\s*[:：]\s*(.+?)(?=\s*(?:구비서류|신청장소|제출서류|접수처|신청방법|지급방법)\s*[:：]|$)/);
-  return (match?.[1] || text).trim();
+  const label = /(?:신청|접수|청구)\s*(?:기한|기간|시기)\s*[:：]/g;
+  const short = (text.match(label)?.length === 1 && match?.[1]) || text;
+  return short.trim().replace(/(\d(?:년|개월|주|일))이내/g, '$1 이내');
 }
 
 export type GovernmentService = Intake & {
@@ -39,6 +52,7 @@ export type PolicySource = {
 };
 
 export type GovernmentNotice = Intake & {
+  checked: string;
   id: string;
   title: string;
   agency: string;
