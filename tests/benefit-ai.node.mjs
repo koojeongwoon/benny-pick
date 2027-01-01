@@ -376,21 +376,21 @@ test("bad operations, a missing key and the daily cap never become model searche
 });
 
 test("an area or phase follow-up can keep the source without leaking it into the next question",async()=>{
-  const {env}=routedEnv({intent:"general",continues:true,
-    notices:[{open:"접수 중만"},{request:"보여줘"}],carried:[{source:"LH"},{must:"행복주택",concepts:[]}]});
+  const {env}=routedEnv({refine:{intent:"general",
+    notices:[{open:"접수 중만"},{request:"보여줘"}],carried:[{source:"LH"},{must:"행복주택",concepts:[]}]}});
   const previous="시흥시 LH 행복주택";
   const next=await lookupPlan(env,"접수 중만 보여줘","","시흥시","",previous,["행복주택"]);
   assert.equal(next.question,"LH 접수 중만 보여줘");
   assert.equal(JSON.parse(next.decision).phase,"open");
   assert.deepEqual(JSON.parse(next.decision).phrases,["행복주택"]);
   assert.deepEqual(await lookupPlan(env,"접수 중만 보여줘","",""),{invalidPlan:true});
-  const fresh=routedEnv({terms:[{must:"등록금"},{request:"지원"}],intent:"general",continues:false,carried:[]});
+  const fresh=routedEnv({fresh:{terms:[{must:"등록금"},{request:"지원"}],intent:"general"}});
   const other=await lookupPlan(fresh.env,"등록금 지원","","","",previous,["행복주택"]);
   assert.equal(other.question,"등록금 지원");
   assert.deepEqual(JSON.parse(other.decision).phrases,["등록금"]);
 });
 test("an exact name from context cannot remove a new phase filter",async()=>{
-  const {env}=routedEnv({title:[{upcoming:"접수 예정"}],intent:"exact_title",continues:true,carried:[{title:"반려식물 보급"}]});
+  const {env}=routedEnv({refine:{title:[{upcoming:"접수 예정"}],intent:"exact_title",carried:[{title:"반려식물 보급"}]}});
   const next=await lookupPlan(env,"접수 예정","","송파구","","송파구 반려식물 보급");
   assert.equal(next.question,"반려식물 보급 접수 예정");
   assert.equal(JSON.parse(next.decision).phase,"upcoming");
@@ -529,7 +529,7 @@ test("inline age, whitespace and parent context cannot create new eligibility fa
     const test=routedEnv({profile:[profile[0],invalid,...profile.slice(2)],intent:"childcare"});
     assert.deepEqual(await lookupPlan(test.env,question,"",""),{invalidPlan:true});
   }
-  const dropped=routedEnv({terms:[{area:"수원"}],intent:"general",continues:true,carried:[{must:"전세대출"}]});
+  const dropped=routedEnv({refine:{terms:[{area:"수원"}],intent:"general",carried:[{must:"전세대출"}]}});
   assert.deepEqual(await lookupPlan(dropped.env,"수원","","청주","","청주 전세대출 이자",["전세대출","이자"]),{invalidPlan:true});
 });
 
@@ -585,8 +585,8 @@ test("a conversational request preserves the literal quote, particles, punctuati
 });
 
 test("follow-up source and time evidence stay separate from the current region",async()=>{
-  const {env,seen}=routedEnv({notices:[{area:"시흥시"},{request:"는?"}],carried:[{source:"LH"}],keepPhase:true,
-    intent:"general",continues:true},{source:"lh"});
+  const {env,seen}=routedEnv({refine:{notices:[{area:"시흥시"},{request:"는?"}],carried:[{source:"LH"}],keepPhase:true,
+    intent:"general"}},{source:"lh"});
   const question="시흥시는?",previousQuestion="서울 LH 접수 예정",previousArea="서울특별시";
   const out=await (await worker.fetch(searchRequest({question,previousQuestion,previousArea,previousPhase:"upcoming"}),env)).json();
   assert.equal(out.retrieval.by,"model");
@@ -596,7 +596,9 @@ test("follow-up source and time evidence stay separate from the current region",
   assert.equal(seen.llm.length,1);
   const input=JSON.parse(seen.llm[0].input.input);
   assert.equal(input.question,question);
-  assert.equal(input.previous.question,previousQuestion);
+  assert.equal(input.previous.original,previousQuestion);
+  assert(!Object.hasOwn(input.previous,"question"));
+  assert.equal(seen.llm[0].input.reasoning.effort,"medium");
   assert.equal(input.previous.source,"LH");
   assert.equal(input.previous.area,previousArea);
   assert.equal(input.previous.phase,"upcoming");
@@ -606,33 +608,33 @@ test("follow-up source and time evidence stay separate from the current region",
 test("replacing the product does not require carrying earlier terms, and a conflicting phase fails closed",async()=>{
   const question="학자금대출 이자는?";
   const combined=[{must:"학자금대출",concepts:["purpose/finance"]},{must:"이자",concepts:[]},{request:"는?"}];
-  const {env,seen}=routedEnv({combined,intent:"general",continues:false,carried:[]});
+  const {env,seen}=routedEnv({fresh:{combined,intent:"general"}});
   const out=await (await worker.fetch(searchRequest({question,previousQuestion:"청주 전세대출 이자",previousArea:"충청북도 청주시",previousKeywords:["전세대출","이자"]}),env)).json();
   assert.equal(out.retrieval.by,"model");
   assert.deepEqual(out.keywords,["학자금대출","이자"]);
   assert.equal(seen.search[0].prior_area,"충청북도 청주시");
   assert.equal(seen.llm.length,1);
-  const conflict=routedEnv({notices:[{upcoming:"접수 예정"}],intent:"general",continues:true,carried:[{source:"LH"},{open:"접수 중"}]});
+  const conflict=routedEnv({refine:{notices:[{upcoming:"접수 예정"}],intent:"general",carried:[{source:"LH"},{open:"접수 중"}]}});
   assert.deepEqual(await lookupPlan(conflict.env,"접수 예정","","서울","","서울 LH 접수 중"),{invalidPlan:true});
-  const mixed=routedEnv({notices:[{source:"LH"},{area:"시흥시"},{request:"는?"}],intent:"general",continues:true,carried:[]});
+  const mixed=routedEnv({refine:{notices:[{source:"LH"},{area:"시흥시"},{request:"는?"}],intent:"general",carried:[]}});
   assert.deepEqual(await lookupPlan(mixed.env,"시흥시는?","","서울","","서울 LH 공고"),{invalidPlan:true});
 });
 
 test("follow-up inputs use masked context and keep request-only identifiers out of terms",async()=>{
-  const {env,seen}=routedEnv({terms:[{must:"등록금"}],intent:"general",continues:false,carried:[]});
+  const {env,seen}=routedEnv({fresh:{terms:[{must:"등록금"}],intent:"general"}});
   const privateMail="user@example.net";
   await lookupPlan(env,"등록금","","","","사용자 "+privateMail,[privateMail]);
   assert(!seen.llm[0].input.input.includes(privateMail));
   const prior=JSON.parse(seen.llm[0].input.input).previous;
   assert.deepEqual(prior.keywords,["[이메일]"]);
-  const invalid=routedEnv({terms:[{area:"대구"}],intent:"general",continues:true,carried:[{must:"[이메일]"}]});
+  const invalid=routedEnv({refine:{terms:[{area:"대구"}],intent:"general",carried:[{must:"[이메일]"}]}});
   assert.deepEqual(await lookupPlan(invalid.env,"대구","","","",privateMail),{invalidPlan:true});
 });
 
 test("the model may reuse a known phase or select a new one but never both",async()=>{
   const message={question:"그럼 접수 예정인 것만 보여줘",previousQuestion:"서울 LH 접수 중만",previousArea:"서울특별시",previousPhase:"open"};
-  const lookup={notices:[{upcoming:message.question}],intent:"general",continues:true,carried:[{source:"LH"}],keepPhase:false};
-  const {env,seen}=routedEnv(lookup);
+  const lookup={notices:[{upcoming:message.question}],intent:"general",carried:[{source:"LH"}],keepPhase:false};
+  const {env,seen}=routedEnv({refine:lookup});
   const out=await (await worker.fetch(searchRequest(message),env)).json();
   assert.equal(out.retrieval.phase,"upcoming");
   assert.equal(seen.search.length,1);
@@ -640,7 +642,7 @@ test("the model may reuse a known phase or select a new one but never both",asyn
   assert(!("previousPhase" in seen.search[0]));
   for (const change of [{keepPhase:true},{keepPhase:"yes"},{keepPhase:undefined},
     {carried:[{source:"LH"},{open:"접수 중"}]},{continues:false,keepPhase:true,carried:[]}]){
-    const invalid=routedEnv({...lookup,...change});
+    const invalid=routedEnv({refine:{...lookup,...change}});
     const rejected=await (await worker.fetch(searchRequest(message),invalid.env)).json();
     assert.equal(rejected.retrieval.by,"literal");
   }
@@ -649,9 +651,9 @@ test("the model may reuse a known phase or select a new one but never both",asyn
 });
 
 test("carried source IDs and known terms are schema choices tied to previous evidence",async()=>{
-  const current={notices:[{area:"시흥시"},{request:"는?"}],intent:"general",continues:true};
+  const current={notices:[{area:"시흥시"},{request:"는?"}],intent:"general"};
   const carried=[{source:"LH"},{must:"매입임대",concepts:[]}];
-  const {env,seen}=routedEnv({...current,carried});
+  const {env,seen}=routedEnv({refine:{...current,carried}});
   const check=env=>lookupPlan(env,"시흥시는?","","서울","","서울 엘에이치 매입 임대",["매입임대"]);
   const next=await check(env);
   assert.equal(next.question,"LH 시흥시는?");
@@ -660,11 +662,35 @@ test("carried source IDs and known terms are schema choices tied to previous evi
   assert.deepEqual(defs.mustWithCodesPrior.properties.must.enum,["매입임대"]);
   assert.deepEqual(JSON.parse(next.decision).phrases,["매입임대"]);
   for (const bad of [[{source:"온통청년"},carried[1]],[carried[0],{must:"매입",concepts:[]}]]) {
-    assert.deepEqual(await check(routedEnv({...current,carried:bad}).env),{invalidPlan:true});
+    assert.deepEqual(await check(routedEnv({refine:{...current,carried:bad}}).env),{invalidPlan:true});
   }
-  const broad = routedEnv({...current,carried:[{source:"LH"}]});
+  const broad = routedEnv({refine:{...current,carried:[{source:"LH"}]}});
   assert.equal((await lookupPlan(broad.env,"시흥시는?","","서울","","서울 LH 공고")).area,"시흥시");
   assert(!broad.seen.llm[0].input.text.format.schema.$defs.mustWithCodesPrior?.properties.must.enum);
-  const invented = routedEnv({...current,carried:[{source:"LH"},{must:"공고",concepts:[]}]});
+  const invented = routedEnv({refine:{...current,carried:[{source:"LH"},{must:"공고",concepts:[]}]}});
   assert.deepEqual(await lookupPlan(invented.env,"시흥시는?","","서울","","서울 LH 공고"),{invalidPlan:true});
+});
+
+test("a change of subject has no slots for old evidence, even for a short question",async()=>{
+  const fresh={combined:[{must:"학자금대출",concepts:["purpose/finance"]},{must:"이자",concepts:[]},{request:"는?"}],intent:"general"};
+  const {env,seen}=routedEnv({fresh});
+  const message={question:"학자금대출 이자는?",previousQuestion:"청주 전세대출 이자",previousArea:"충청북도 청주시",previousKeywords:["전세대출","이자"],previousPhase:"open"};
+  const result=await (await worker.fetch(searchRequest(message),env)).json();
+  assert.equal(result.retrieval.phase,"any");
+  assert.deepEqual(result.keywords,["학자금대출","이자"]);
+  assert.equal(seen.llm.length,1);
+  const choices=seen.llm[0].input.text.format.schema.properties.lookup.anyOf;
+  assert.deepEqual(choices.map(x=>x.required),[["fresh"],["refine"]]);
+  for (const branch of choices[0].properties.fresh.anyOf) {
+    assert(!branch.properties.carried && !branch.properties.keepPhase);
+  }
+  for (const lookup of [{fresh:{...fresh,combined:fresh.combined.slice(0,-1)}},{fresh:{...fresh,carried:[]}},{fresh:{...fresh,keepPhase:true}},{fresh,refine:fresh},{refine:fresh}]){
+    const bad=routedEnv(lookup);
+    const rejected=await (await worker.fetch(searchRequest(message),bad.env)).json();
+    assert.equal(rejected.retrieval.planRejected,true);
+    assert.equal(rejected.retrieval.by,"literal");
+    assert.equal(bad.seen.llm.length,1);
+    assert.equal(bad.seen.search[0].fallback,undefined);
+  }
+  assert(!result.retrieval.planRejected);
 });

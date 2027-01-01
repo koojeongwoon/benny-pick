@@ -27,7 +27,7 @@ lookup에서 조회 한 가지를 선택한다. 배열은 question 원문을 빠
 - 구체적인 이름만 있으면 terms, 분류와 구체적인 항목이 함께 필요하면 combined, 일반적인 상황만으로 충분하면 facets이다. 분류만으로 상품이나 항목을 뭉뚱그리지 않는다. 분류만 선택하면 같은 축에서 한 가지만 쓴다.
 - 원문의 필수 명사 없이 두 개의 서로 다른 purpose를 고르면 안 된다. 사업 고유명 자체는 분류가 아니다. 분류는 그 근거가 있는 표현에 직접 붙인다. topic에는 하나 이상, combined와 notices의 must나 alternative에는 근거가 있으면 추가하고 없으면 concepts를 빈 배열로 둔다. 같은 분류를 반복하지 않는다. 대상, 장애, 소득 등은 추측하지 않는다.
 - area에는 지역명만 넣고 지역에 붙은 조사도 반드시 바로 다음 request에 기록한다. open은 지금 접수 중만, upcoming은 예정만 요청한 표현이다. 일반적인 '신청 가능'은 phase다. 지원 여부를 묻는 말, 조사와 문장부호는 하나도 빼지 말고 request로 복사한다. 실질적인 지원 조건을 request에 넣지 않는다.
-- 이전 질문을 보충할 때에만 continues=true이고 carried에 이전 질문에서 이어받을 조건을 원문대로 인용한다. 새 질문이면 continues=false, carried=[]다. 복지 관련 단서가 전혀 없으면 clarify에 민감정보를 묻지 않는 질문 한 문장을 넣는다.
+- 복지 관련 단서가 전혀 없으면 clarify에 민감정보를 묻지 않는 질문 한 문장을 넣는다.
 응답을 내기 직전에 다음을 확인한다. 선택한 배열의 값들이 조사, 어미, 문장부호까지 빠짐없이 현재 question을 그대로 이루는가? profile에는 반드시 profile, title에는 title, terms에는 must 또는 alternative, facets에는 topic, combined에는 필수어 또는 대안과 분류가 모두 있는가? 조건이 없다면 그에 맞는 방법을 처음부터 고른다.
 예시에서 lookup에 들어갈 값
 전세대출 이자 → {"combined":[{"must":"전세대출","concepts":["purpose/finance"]},{"must":"이자","concepts":[]}],"intent":"finance"}
@@ -41,20 +41,16 @@ lookup에서 조회 한 가지를 선택한다. 배열은 question 원문을 빠
 
 // Previous dialogue is evidence, never part of the sentence to be quoted now.
 export const followUpInstructions = `
-이번 입력에는 previous와 question이 따로 있다. 이전 대화는 previous에만 있다. 현재 발화는 맨 끝 question이다.
-- 지금 고른 조회 배열에는 오직 question만 처음부터 마지막 문장부호까지 그대로 복사한다. 이전 지역·출처·상품은 이 배열에 끼워 넣지 않는다. 이전 질문의 인용은 carried에만 넣는다.
-- 지역·접수 단계만 바꿀 때는 continues=true다. previous에 LH·온통청년이 있으면 notices를 고르고 출처를 carried에 인용한다. 지역만 다시 말한 것도 완전한 후속 질문이다. 다시 무엇을 찾는지 묻지 않는다. 이전 질문의 접수 시기는 carried에 넣지 않는다. previous.phase가 open이나 upcoming이면 keepPhase를 선택한다. 지역만 바꾸면 true, 새 요청이거나 시기를 바꾸면 false다.
-- 현재 발화 전체가 접수 시기를 바꾸는 말이면 여러 인용으로 분리하지 말고 그 문장 전체를 open, upcoming, phase 중 한 곳에 그대로 복사한다. 이때 예전 접수 시기는 쓰지 않는다. 이어받는 출처, 상품명과 필수어만 carried에 둔다.
-- carried에서 source는 previous.source 값만 고른다. 이전 필수어가 빈 목록이면 공고, 접수 같은 말을 새 키워드로 만들지 않는다. 이전 접수 시기를 carried의 다른 항목으로 바꾸지 않는다.
-- 새 상품·사업·지원 내용으로 바꾸는 경우는 continues=false, carried=[]다. 이전 키워드를 억지로 보존하지 않는다. 지역을 생략하면 대화에서 확인한 지역은 서버가 유지한다.
-- 현 발화의 조사, 어미, 물음표, 그럼 같은 말도 현재 배열에서 request로 복사한다. 선택과 인용은 아래처럼 구분한다.
-이전 인천 LH 공고 / 현재 대전은? → {"notices":[{"area":"대전"},{"request":"은?"}],"intent":"housing","continues":true,"carried":[{"source":"LH"}]}
-이전 경기 LH 매입임대 / 현재 그럼 신청 중인 건만 → {"notices":[{"open":"그럼 신청 중인 건만"}],"intent":"housing","continues":true,"carried":[{"source":"LH"},{"must":"매입임대","concepts":[]}]}
-이전 인천 LH 신청 중, previous.phase=open / 현재 앞으로 열리는 것만 알려줘 → {"notices":[{"upcoming":"앞으로 열리는 것만 알려줘"}],"intent":"housing","continues":true,"carried":[{"source":"LH"}],"keepPhase":false}
-이전 인천 LH 신청 예정, previous.phase=upcoming / 현재 대구는? → {"notices":[{"area":"대구"},{"request":"는?"}],"intent":"housing","continues":true,"carried":[{"source":"LH"}],"keepPhase":true}
-이전 경기 창업자금대출 이자 / 현재 지금 신청 중인 거? → {"combined":[{"open":"지금 신청 중인 거?"}],"intent":"finance","continues":true,"carried":[{"must":"창업자금대출","concepts":["purpose/finance"]},{"must":"이자","concepts":[]}]}
-이전 서울 전세대출 이자 / 현재 창업자금대출 이자는? → {"combined":[{"must":"창업자금대출","concepts":["purpose/finance"]},{"must":"이자","concepts":[]},{"request":"는?"}],"intent":"finance","continues":false,"carried":[]}
-이전 월세 지원 / 현재 제주에서는? → {"terms":[{"area":"제주"},{"request":"에서는?"}],"intent":"housing","continues":true,"carried":[{"must":"월세"}]}`;
+이번에는 이전 대화가 있다. previous.original은 이전에 끝난 문장이다. 인용할 현재 질문은 question 하나다. 맨 먼저 lookup에서 fresh 또는 refine 하나만 고른다.
+- 제품·사업·지원 내용을 바꾸는 질문은 fresh다. 질문이 짧아도 상품을 명시했으면 새 조건으로 조회한다. previous를 인용하지 않는다. 지역은 따로 말하지 않으면 서버가 이전 지역을 유지한다.
+- 이전 조건을 그대로 두고 지역이나 접수 시기만 바꾸면 refine이다. previous가 출처를 지목하면 notices를 고른다. 지역·시간만 새로 언급해도 충분한 요청이다. 이전에 실제로 쓴 출처와 명사만 carried에 넣는다. previous.phase가 open 또는 upcoming일 때 지역만 바꾸면 keepPhase=true, 접수 시기를 바꾸면 false다.
+- 두 경우 모두 현재 question에서만 인용한다. 과거에만 있는 단어는 절대 현재 인용에 덧붙이지 않는다. 현재 발화 전체가 시기를 고르는 말이면 그 문장 전체를 open, upcoming, phase 중 한 곳에 그대로 넣는다. 끝에 남는 조사와 문장부호도 request에 그대로 둔다.
+lookup 예시
+이전 서울 LH 공고 / 현재 대전은? → {"refine":{"notices":[{"area":"대전"},{"request":"은?"}],"intent":"housing","carried":[{"source":"LH"}]}}
+이전 인천 LH 신청 중, previous.phase=open / 현재 앞으로 열리는 것만 → {"refine":{"notices":[{"upcoming":"앞으로 열리는 것만"}],"intent":"housing","carried":[{"source":"LH"}],"keepPhase":false}}
+이전 경기 대출 이자 / 현재 면접 정장 대여는? → {"fresh":{"combined":[{"must":"면접","concepts":["purpose/employment"]},{"must":"정장 대여","concepts":[]},{"request":"는?"}],"intent":"employment"}}
+이전 창업자금대출 이자 / 현재 지금 신청 중인 거? → {"refine":{"combined":[{"open":"지금 신청 중인 거?"}],"intent":"finance","carried":[{"must":"창업자금대출","concepts":["purpose/finance"]},{"must":"이자","concepts":[]}]}}
+배열을 닫기 전에 마지막 인용의 끝이 question의 마지막 글자와 같은지 확인한다. 명사 뒤에 남은 조사·물음표 등이 있으면 마지막 원소에 request로 인용한다.`;
 
 const timeRoles = ["open","upcoming","phase"];
 const canKeepPhase = input => !!input.previousQuestion && ["open","upcoming"].includes(input.previousPhase);
@@ -72,19 +68,20 @@ function priorRoles(op,input) {
   });
 }
 
-function options(input) {
-  if (noticePlatform(input.question)) return ["notices"];
-  return noticePlatform(input.previousQuestion) ? operations : operations.filter(k=>k!=="notices");
+function options(input, refine=false) {
+  if (noticePlatform(input.question) || (refine && priorSource(input))) return ["notices"];
+  return operations.filter(k=>k!=="notices");
 }
 
 export function planSchema(catalog, input) {
   const defs = {concept:choice(Object.keys(catalog.concepts))};
-  const branches = [];
   function evidence(op, roles, prior=false) {
     return {anyOf:roles.map(role=>{
       const classified = needsCodes(op,role);
       const key = role + (classified ? "WithCodes" : "") + (prior ? "Prior" : "");
-      const props = {[role]:phrase};
+      const props = {[role]:role==="request" && input.previousQuestion
+        ? {...phrase,description:"현재 question에서 조사와 어미, 문장부호를 빠짐없이 옮긴다. 끝에 남은 글자도 여기에 포함한다."}
+        : phrase};
       if (prior && role==="source") props.source=choice([priorSource(input)]);
       if (prior && (role==="must" || role==="alternative") && input.previousKeywords.length) {
         props[role]=choice(unique(input.previousKeywords));
@@ -95,19 +92,26 @@ export function planSchema(catalog, input) {
       return ref(key);
     })};
   }
-  for (const op of options(input)) {
-    const roles = fields[op], intents=allowedIntents(op,catalog);
-    if (!intents.length) continue;
-    const props = {[op]:list(evidence(op,[...common,...roles]),32,1),intent:choice(intents)};
-    if (input.previousQuestion) {
-      props.continues={type:"boolean"};
-      props.carried=list(evidence(op,priorRoles(op,input),true),12);
-      if (canKeepPhase(input)) props.keepPhase={type:"boolean"};
+  function routes(refine) {
+    const branches=[];
+    for (const op of options(input,refine)) {
+      const roles=fields[op], intents=allowedIntents(op,catalog);
+      if (!intents.length) continue;
+      const props={[op]:list(evidence(op,[...common,...roles]),32,1),intent:choice(intents)};
+      if (refine) {
+        props.carried=list(evidence(op,priorRoles(op,input),true),12);
+        if (canKeepPhase(input)) props.keepPhase={type:"boolean"};
+      }
+      branches.push(record(props));
     }
-    branches.push(record(props));
+    if (!refine && !noticePlatform(input.question)) branches.push(record({clarify:phrase}));
+    return {anyOf:branches};
   }
-  if (!noticePlatform(input.question)) branches.push(record({clarify:phrase}));
-  return {...record({lookup:{anyOf:branches}}),$defs:defs};
+  // A new subject cannot even express a condition carried from an old one.
+  const lookup = input.previousQuestion
+    ? {anyOf:[record({fresh:routes(false)}),record({refine:routes(true)})]}
+    : routes(false);
+  return {...record({lookup}),$defs:defs};
 }
 
 // Validate quoted evidence. This never tokenizes the user's sentence or
@@ -139,16 +143,18 @@ export function checkedPlan(raw, catalog, input, report=()=>{}) {
   const reject = check => {report(check);return null;};
   const {question, previousQuestion, previousKeywords, area, previousArea} = input;
   if (!shaped(raw,["lookup"])) return reject("envelope");
-  const lookup = raw.lookup;
-  if (shaped(lookup,["clarify"]) && !noticePlatform(question) && typeof lookup.clarify==="string"
+  const continues=!!previousQuestion && shaped(raw.lookup,["refine"]);
+  if (previousQuestion && !continues && !shaped(raw.lookup,["fresh"])) return reject("turn");
+  const lookup=previousQuestion ? (continues ? raw.lookup.refine : raw.lookup.fresh) : raw.lookup;
+  if (!continues && shaped(lookup,["clarify"]) && !noticePlatform(question) && typeof lookup.clarify==="string"
       && lookup.clarify.trim()) return {clarify:lookup.clarify};
-  const operation = options(input).find(k=>Object.hasOwn(lookup ?? {},k));
-  const expected = previousQuestion ? [operation,"intent","continues","carried"] : [operation,"intent"];
-  if (canKeepPhase(input)) expected.push("keepPhase");
+  const operation = options(input,continues).find(k=>Object.hasOwn(lookup ?? {},k));
+  const expected = continues ? [operation,"intent","carried"] : [operation,"intent"];
+  if (continues && canKeepPhase(input)) expected.push("keepPhase");
   if (!operation || typeof catalog.operations[operation]!=="string" || !shaped(lookup,expected)
       || !allowedIntents(operation,catalog).includes(lookup.intent)) return reject("operation");
-  const {intent,continues=false,carried=[]} = lookup, parts=lookup[operation];
-  if (typeof continues!=="boolean" || !Array.isArray(parts) || !parts.length || parts.length>32
+  const {intent,carried=[]} = lookup, parts=lookup[operation];
+  if (!Array.isArray(parts) || !parts.length || parts.length>32
       || !Array.isArray(carried) || carried.length>12 || (!continues && carried.length)) return reject("fields");
   const current=parts.map(p=>evidenceOf(p,operation,false,catalog));
   const inherited=carried.map(p=>evidenceOf(p,operation,true,catalog));
@@ -171,7 +177,7 @@ export function checkedPlan(raw, catalog, input, report=()=>{}) {
           && !previousKeywords.includes(p.text)) return reject("context_term");
     }
   }
-  if (canKeepPhase(input) && typeof lookup.keepPhase!=="boolean") return reject("phase");
+  if (continues && canKeepPhase(input) && typeof lookup.keepPhase!=="boolean") return reject("phase");
   if (lookup.keepPhase && (!continues || current.some(p=>timeRoles.includes(p.role)))) return reject("phase");
   const read = role => spans.filter(p=>p.role===role).map(p=>p.text);
   const must=read("must"), alternatives=read("alternative");
