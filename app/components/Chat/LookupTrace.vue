@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { noticeNames } from '~/utils/policySources';
-import { lookupEvidence, lookupOperations, lookupPointLabels, type LookupTrace } from '~/utils/lookupTrace';
+import { lookupEvidence, lookupOperations, lookupPointLabel, type LookupTrace } from '~/utils/lookupTrace';
 
 defineProps<{
   trace: LookupTrace;
@@ -38,7 +38,7 @@ defineProps<{
       </section>
       <ul v-if="trace.points.length" class="score">
         <li v-for="entry in trace.points" :key="entry.reason">
-          {{ lookupPointLabels[entry.reason] }} <b>+{{ entry.points }}</b>
+          {{ lookupPointLabel(trace, entry.reason) }} <b>+{{ entry.points }}</b>
         </li>
       </ul>
 
