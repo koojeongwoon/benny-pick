@@ -8,7 +8,7 @@ const RESPONSES_URL = "https://api.openai.com/v1/responses";
 // Log stage and status only. Never log prompts, model output, provider errors or credentials.
 async function structured(env, system, input, schema, tokens, invalidOutput = null) {
   if (!env.OPENAI_API_KEY) return null;
-  const name = schema.properties.intent ? "benefit_search" : "benefit_cards";
+  const name = schema.properties.lookup || schema.properties.intent ? "benefit_search" : "benefit_cards";
   const body = {
     model: MODEL, store: false, stream: false,
     instructions: system, input: JSON.stringify(input),
@@ -102,14 +102,15 @@ export async function lookupPlan(env, question, area, previousArea, previousInte
     const result = await structured(env, instructions, {...input, operations:catalog.operations, source:named||""},
       planSchema(catalog,input), 900, false);
     if (result === null) return null;
-    const accepted = checkedPlan(result,catalog,input);
+    let reason = "clarify";
+    const accepted = checkedPlan(result,catalog,input,check=>{reason=check;});
     if (accepted?.clarify) {
       const clarify = safeLine(accepted.clarify,"");
       if (clarify && safeQuestion(clarify)) return {clarify};
     } else if (accepted) return accepted;
     // No retry or reinterpretation. The caller can look for the literal
     // question without accepting any terms from an unverified model output.
-    console.warn("openai", "benefit_search", "invalid plan");
+    console.warn("openai", "benefit_search", "invalid plan", reason);
     return {invalidPlan:true};
   }
   // Clients may reach an older gateway during a rolling update.
