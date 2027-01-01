@@ -549,3 +549,37 @@ test("validation diagnostics never include question text, credentials or model d
   assert.deepEqual(await lookupPlan(env,"원래 질문","",""),{invalidPlan:true});
   assert.deepEqual(logs,[["openai","benefit_search","invalid plan","coverage"]]);
 });
+
+test("distinct mandatory phrases can share one taxonomy concept without weakening either",async()=>{
+  const combined=[{area:"청주"},{must:"학자금대출",concepts:["purpose/finance"]},{must:"이자",concepts:["purpose/finance"]}];
+  const {env,seen}=routedEnv({combined,intent:"general"});
+  const out=await (await worker.fetch(searchRequest({question:"청주 학자금대출 이자"}),env)).json();
+  assert.equal(out.retrieval.by,"model");
+  assert.equal(seen.llm.length,1);
+  assert.equal(seen.llm[0].input.reasoning.effort,"low");
+  assert.equal(seen.llm[0].input.text.format.strict,true);
+  assert.deepEqual(JSON.parse(seen.search[0].decision),{planVersion:2,phase:"any",operation:"combined",
+    concepts:["purpose/finance"],phrases:["학자금대출","이자"],keywordMode:"all"});
+  const facets=[{area:"청주"},...combined.slice(1).map(p=>({topic:p.must,concepts:p.concepts}))];
+  const bad=routedEnv({facets,intent:"general"});
+  assert.deepEqual(await lookupPlan(bad.env,"청주 학자금대출 이자","",""),{invalidPlan:true});
+  const repeated=routedEnv({combined:[combined[0],combined[1],{must:"이자",concepts:["purpose/finance","purpose/finance"]}],intent:"general"});
+  assert.deepEqual(await lookupPlan(repeated.env,"청주 학자금대출 이자","",""),{invalidPlan:true});
+});
+
+test("a conversational request preserves the literal quote, particles, punctuation and all mandatory terms",async()=>{
+  const question="청주시에서 전세자금 대출 이자 지원 받을 수 있을까?";
+  const combined=[{area:"청주시"},{request:"에서"},{must:"전세자금 대출",concepts:["purpose/finance"]},
+    {must:"이자",concepts:[]},{request:"지원 받을 수 있을까?"}];
+  const {env,seen}=routedEnv({combined,intent:"general"});
+  const out=await (await worker.fetch(searchRequest({question}),env)).json();
+  assert.equal(out.retrieval.by,"model");
+  assert.equal(seen.search.length,1);
+  assert.equal(seen.llm.length,1);
+  assert.equal(seen.search[0].area,"청주시");
+  assert.deepEqual(out.keywords,["전세자금대출","이자"]);
+  for (const dropped of [1,2,3,4]) {
+    const bad=routedEnv({combined:combined.filter((_,i)=>i!==dropped),intent:"general"});
+    assert.deepEqual(await lookupPlan(bad.env,question,"",""),{invalidPlan:true});
+  }
+});
