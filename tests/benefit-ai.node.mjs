@@ -1,5 +1,6 @@
 import { test, mock, afterEach } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import worker, { AIBudget } from "../worker/welfare-query/worker.mjs";
 import { estimatedCost } from "../worker/welfare-query/ai-budget.mjs";
 import { MODEL, lookupPlan } from "../worker/welfare-query/chat.mjs";
@@ -170,25 +171,56 @@ test("key absence, rejection, or incomplete response prevents generated advice a
     if (!env.OPENAI_API_KEY) assert.equal(seen.llm.length,0);
   }
 });
-test("concurrent reservations cannot exceed the configured paid daily limit", async () => {
-  const day = new Date().toISOString().slice(0, 10);
-  let current = {day, used: 110700};
+function budgetStorage(initial) {
+  let current = initial;
   let pending = Promise.resolve();
   const storage = {transaction(fn) {
     const operation = pending.then(() => fn({get: async () => current, put: async (_, entry) => {current = entry;}}));
     pending = operation;
     return operation;
   }};
+  return {storage, used: () => current.used};
+}
+
+test("concurrent reservations cannot exceed the configured paid daily limit", async () => {
+  const day = new Date().toISOString().slice(0, 10);
+  const {storage, used} = budgetStorage({day, used: 110700});
   const budget = new AIBudget({storage}, {OPENAI_DAILY_LIMIT_MICRODOLLARS: "111000"});
   const request = () => new Request("https://internal/reserve", {method: "POST", body: "250"});
   const responses = await Promise.all([budget.fetch(request()), budget.fetch(request())]);
   assert.deepEqual(responses.map(response => response.status), [204, 429]);
-  assert.equal(current.used, 110950);
+  assert.equal(used(), 110950);
   await budget.fetch(new Request("https://internal/settle", {method: "POST",
     body: JSON.stringify({day, reserved: 250, actual: 40})}));
-  assert.equal(current.used, 110740);
+  assert.equal(used(), 110740);
   assert.equal((await budget.fetch(request())).status, 204);
-  assert.equal(current.used, 110990);
+  assert.equal(used(), 110990);
+});
+
+test("the $1 search budget retains today's spend and resets at 09:00 KST", async t => {
+  const config = readFileSync(new URL("../worker/welfare-query/wrangler.toml", import.meta.url), "utf8");
+  const limit = config.match(/^OPENAI_DAILY_LIMIT_MICRODOLLARS = "(\d+)"$/m)?.[1];
+  assert.equal(limit, "1000000");
+  t.mock.timers.enable({apis:["Date"], now:Date.parse("2027-01-02T08:59:59+09:00")});
+  const day = "2027-01-01";
+  const {storage, used} = budgetStorage({day, used:111000});
+  const budget = new AIBudget({storage}, {OPENAI_DAILY_LIMIT_MICRODOLLARS:limit});
+  const reserve = amount => budget.fetch(new Request("https://internal/reserve",
+    {method:"POST", body:String(amount)}));
+  assert.equal((await reserve(889001)).status, 429);
+  const grants = await Promise.all([reserve(889000), reserve(889000)]);
+  assert.deepEqual(grants.map(r=>r.status), [204,429]);
+  assert.equal(grants[0].headers.get("X-Budget-Day"), day);
+  assert.equal(used(), 1000000);
+  assert.equal((await reserve(1)).status, 429);
+  t.mock.timers.tick(1000);
+  const next = await reserve(900000);
+  assert.equal(next.status, 204);
+  assert.equal(next.headers.get("X-Budget-Day"), "2027-01-02");
+  await budget.fetch(new Request("https://internal/settle", {method:"POST",
+    body:JSON.stringify({day, reserved:889000, actual:1})}));
+  assert.equal(used(), 900000);
+  assert.equal((await reserve(100001)).status, 429);
 });
 
 test("older servers without operations still return scheduled LH or youth results without AI", async () => {
