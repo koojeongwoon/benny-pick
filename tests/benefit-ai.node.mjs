@@ -190,3 +190,32 @@ test("concurrent reservations cannot exceed the configured paid daily limit", as
   assert.equal((await budget.fetch(request())).status, 204);
   assert.equal(current.used, 110990);
 });
+
+test("a named LH or youth search uses the source without AI, including scheduled sessions", async () => {
+  const {env,seen}=fakeEnv();
+  const entry={...row, id:"000007",source:"lh",status:"upcoming",intakeBasis:"dated", startsAt:live.validUntil};
+  env.WELFARE.fetch=async (url, req)=>{
+    seen.search.push(JSON.parse(req.body));
+    return Response.json({items:[entry],location:null});
+  };
+  for (const question of ["시흥시 LH 공고", "한국토지주택공사 접수 예정", "온통청년 일자리", "온통 청년 주거", "엘에이치 분양"]) {
+    const out=await (await worker.fetch(searchRequest({question}),env)).json();
+    assert.equal(out.items[0].status,"upcoming");
+    assert.equal(out.answerMode,"source");
+    assert.equal(seen.search.at(-1).question,question);
+  }
+  assert.equal(seen.budget.length,0);
+  assert.equal(seen.llm.length,0);
+});
+
+test("a scheduled government service cannot be silently omitted by an explanation", async () => {
+  const {env,seen}=fakeEnv();
+  const scheduled={...row,id:"G1",source:"gov24",status:"upcoming",intakeBasis:"verify",startsAt:live.validUntil+100};
+  const previous=env.WELFARE.fetch;
+  env.WELFARE.fetch=async (url,req)=>url.endsWith("/search") ? Response.json({items:[row, scheduled]}) : previous(url,req);
+  const out=await (await worker.fetch(searchRequest(),env)).json();
+  assert.equal(out.items.length,2);
+  assert.equal(out.answerMode,"source");
+  assert.equal(seen.llm.length,1);
+  assert.equal(out.reply,undefined);
+});

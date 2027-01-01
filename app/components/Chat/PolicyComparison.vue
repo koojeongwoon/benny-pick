@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { applicationFields, intakeText, sameIntake, type GovernmentNotice, type GovernmentService, type Intake } from '~/utils/policySources';
+import { applicationFields, intakeTitle, intakeText, sameIntake, type GovernmentNotice, type GovernmentService, type Intake } from '~/utils/policySources';
 
 const props = defineProps<{
   detail: Intake & { agency?: string; benefit?: string; method?: string; gov24?: GovernmentNotice };
@@ -20,7 +20,7 @@ const welfareText = computed(() => props.detail.benefit
       <h3>복지로</h3>
       <p v-if="detail.agency" class="agency">{{ detail.agency }}</p>
       <dl>
-        <dt>신청기한</dt><dd>{{ intakeText(detail) || detail.period }}</dd>
+        <dt>{{ intakeTitle(detail) }}</dt><dd>{{ intakeText(detail) || detail.period }}</dd>
         <template v-if="detail.method && detail.method!=='직접입력'">
           <dt>신청 방법</dt><dd>{{ applicationFields(detail.method) }}</dd>
         </template>
@@ -32,7 +32,7 @@ const welfareText = computed(() => props.detail.benefit
       <template v-if="notice">
         <p class="agency">{{ [notice.agency, notice.department].filter(Boolean).join(' · ') }}</p>
         <dl v-if="notice.period || (notice.method && notice.method!=='직접입력')">
-          <template v-if="notice.period"><dt>신청기한</dt><dd>{{ intakeText(notice) || notice.period }}</dd></template>
+          <template v-if="notice.period"><dt>{{ intakeTitle(notice) }}</dt><dd>{{ intakeText(notice) || notice.period }}</dd></template>
           <template v-if="notice.method && notice.method!=='직접입력'"><dt>신청 방법</dt><dd>{{ applicationFields(notice.method) }}</dd></template>
         </dl>
         <p>{{ notice.benefit || '지원 내용이 별도로 적혀 있지 않아요.' }}</p>

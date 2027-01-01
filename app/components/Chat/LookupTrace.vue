@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { noticeNames } from '~/utils/policySources';
 import { lookupEvidence, lookupPointLabels, type LookupTrace } from '~/utils/lookupTrace';
 
 defineProps<{
@@ -16,7 +17,7 @@ defineProps<{
   <details class="lookup-trace">
     <summary>조회 경로 보기</summary>
     <div class="trace-body">
-      <p class="trace-meta">{{ trace.source==='gov24'?'정부24':'복지로' }}
+      <p class="trace-meta">{{ trace.source ? noticeNames[trace.source] : '복지로' }}
         <code>{{ trace.source==='gov24' ? governmentId : policyId }}</code> · 검색 점수 {{ priority }}점</p>
       <section v-if="grouped">
         <h3>두 출처를 함께 보여주는 이유</h3>
@@ -34,14 +35,16 @@ defineProps<{
         <div v-for="hit in trace.matches" :key="hit.field+'-'+hit.word+'-'+(hit.role||'')" class="trace-step">
           <strong>{{ hit.word }}</strong>
           <p v-if="hit.role">{{ hit.role==='direct'?'직접 지원':'부가 지원' }} · {{ hit.scope }} <code>{{ hit.field }}</code></p>
-          <p v-else><code v-if="hit.field!=='rdfs:label' && trace.source!=='gov24'">w:sourceRecord → </code><code>{{ hit.field }}</code></p>
+          <p v-else><code v-if="hit.field!=='rdfs:label' && !trace.source">w:sourceRecord → </code><code>{{ hit.field }}</code></p>
           <p v-if="hit.quote" class="excerpt">“{{ hit.quote }}”</p>
         </div>
       </section>
 
       <section v-if="area">
         <h3>사업 지역</h3>
-        <p v-if="trace.source==='gov24'">정부24 소관기관 기준 · {{ province }} {{ area }}</p>
+        <p v-if="trace.source==='lh'">주택 소재지 기준 · {{ area }}</p>
+        <p v-else-if="trace.source==='youth'">공고의 대상 지역 기준 · {{ province }} {{ area }}</p>
+        <p v-else-if="trace.source==='gov24'">정부24 소관기관 기준 · {{ province }} {{ area }}</p>
         <p v-else><code>w:coverage</code> → {{ area }}<template v-if="province"> → <code>w:within</code> → {{ province }}</template></p>
       </section>
 

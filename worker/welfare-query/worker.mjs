@@ -1,7 +1,11 @@
 import { lookupPlan, explainResults } from "./chat.mjs";
-import { currentPolicy, currentResults } from "./intake.mjs";
+import { currentPolicy, currentResults, noticePlatform, useSourceSchedule } from "./intake.mjs";
 export { AIBudget } from "./ai-budget.mjs";
 
+const identifiers = new Map([
+  ["central", /^WLF[0-9]{8}$/], ["regional", /^WLF[0-9]{8}$/],
+  ["gov24", /^[A-Za-z0-9_-]{1,100}$/], ["lh", /^[0-9]{1,24}$/], ["youth", /^[A-Za-z0-9_-]{1,80}$/],
+]);
 const routes = new Map([["/api/beta/search", "/search"], ["/api/beta/detail", "/detail"]]);
 const headers = {"Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"};
 const error = status => new Response("{}", {status, headers});
@@ -44,16 +48,14 @@ export default {
           prior_child_age: previousChildcare && previousChildAge !== null ? String(previousChildAge) : ""};
       } else {
         const {source, id} = input;
-        if (typeof id !== "string" || (source === "gov24"
-          ? !/^[A-Za-z0-9_-]{1,100}$/.test(id)
-          : !["central", "regional"].includes(source) || !/^WLF[0-9]{8}$/.test(id))) return error(400);
+        if (typeof id !== "string" || !identifiers.get(source)?.test(id)) return error(400);
         body = {source, id};
       }
     } catch {
       return error(400);
     }
     try {
-      const plan = route === "/search"
+      const plan = route === "/search" && !noticePlatform(body.question)
         ? await lookupPlan(env, body.question, body.area, body.prior_area, body.prior_intent, previousQuestion, previousKeywords)
         : null;
       if (plan?.clarify) return Response.json({items:[], followUp:plan.clarify}, {headers});
@@ -71,7 +73,8 @@ export default {
         const intent = result.intent ?? plan?.intent;
         const needsArea = result.location?.choices?.length || result.location?.unresolved;
         if (needsArea) return Response.json({...result, intent}, {headers});
-        let explained = plan && result.items.length > 0
+        // A model may drop future opportunities or imply that registration is already open.
+        let explained = plan && result.items.length > 0 && !result.items.some(useSourceSchedule)
           ? await explainResults(env, body.question, {...result, intent}, context).catch(() => null)
           : null;
         // An exact catalogue lookup should survive an empty model selection.
@@ -81,7 +84,9 @@ export default {
           keywords:plan ? JSON.parse(plan.decision).phrases : [], ...(context ? {context} : {})}), {headers});
       }
       const detail = currentPolicy(await response.json());
-      return detail ? Response.json(detail, {headers}) : error(404);
+      if (!detail || (detail.id && detail.id !== body.id) || (detail.source && detail.source !== body.source)) return error(404);
+      if (["lh", "youth"].includes(body.source) && (detail.id !== body.id || detail.source !== body.source)) return error(404);
+      return Response.json(detail, {headers});
     } catch {
       return error(503);
     }
