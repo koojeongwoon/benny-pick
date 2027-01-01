@@ -1,12 +1,15 @@
 <script setup lang="ts">
-import type { GovernmentNotice } from '~/utils/policySources';
+import { applicationFields, intakeText, sameIntake, type GovernmentNotice, type GovernmentService, type Intake } from '~/utils/policySources';
 
 const props = defineProps<{
-  detail: { agency?: string; benefit?: string; period?: string; gov24?: GovernmentNotice };
-  governmentId: string;
+  detail: Intake & { agency?: string; benefit?: string; method?: string; gov24?: GovernmentNotice };
+  government: GovernmentService;
 }>();
 // A link can disappear or change between a search and opening the card.
-const notice = computed(() => props.detail.gov24?.id === props.governmentId ? props.detail.gov24 : undefined);
+const notice = computed(() => {
+  const linked = props.detail.gov24;
+  return linked && linked.id === props.government.id && sameIntake(linked, props.government) ? linked : undefined;
+});
 const welfareText = computed(() => props.detail.benefit
   ?.replace(/(원|\))(?=(?:첫째|둘째|셋째|넷째|다섯째|여섯째)\s*자녀)/g, '$1\n'));
 </script>
@@ -16,7 +19,12 @@ const welfareText = computed(() => props.detail.benefit
     <section>
       <h3>복지로</h3>
       <p v-if="detail.agency" class="agency">{{ detail.agency }}</p>
-      <dl v-if="detail.period"><dt>신청기한</dt><dd>{{ detail.period }}</dd></dl>
+      <dl>
+        <dt>신청기한</dt><dd>{{ intakeText(detail) || detail.period }}</dd>
+        <template v-if="detail.method && detail.method!=='직접입력'">
+          <dt>신청 방법</dt><dd>{{ applicationFields(detail.method) }}</dd>
+        </template>
+      </dl>
       <p>{{ welfareText || '지원 내용이 별도로 적혀 있지 않아요.' }}</p>
     </section>
     <section>
@@ -24,8 +32,8 @@ const welfareText = computed(() => props.detail.benefit
       <template v-if="notice">
         <p class="agency">{{ [notice.agency, notice.department].filter(Boolean).join(' · ') }}</p>
         <dl v-if="notice.period || (notice.method && notice.method!=='직접입력')">
-          <template v-if="notice.period"><dt>신청기한</dt><dd>{{ notice.period }}</dd></template>
-          <template v-if="notice.method && notice.method!=='직접입력'"><dt>신청 방법</dt><dd>{{ notice.method }}</dd></template>
+          <template v-if="notice.period"><dt>신청기한</dt><dd>{{ intakeText(notice) || notice.period }}</dd></template>
+          <template v-if="notice.method && notice.method!=='직접입력'"><dt>신청 방법</dt><dd>{{ applicationFields(notice.method) }}</dd></template>
         </dl>
         <p>{{ notice.benefit || '지원 내용이 별도로 적혀 있지 않아요.' }}</p>
         <details v-if="notice.target || notice.criteria">

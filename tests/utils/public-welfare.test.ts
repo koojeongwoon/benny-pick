@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from "vitest";
 import worker from "../../worker/welfare-query/worker.mjs";
-import { areaName, bokjiroUrl, governmentUrl } from "../../app/utils/policySources";
+import { areaName, bokjiroUrl, governmentUrl, applicationFields, intakeText, sameIntake } from "../../app/utils/policySources";
 
 import { currentResults } from "../../worker/welfare-query/intake.mjs";
 
@@ -27,6 +27,24 @@ function query(path: string, input: object, result: object, allowed = true) {
   });
   return { fetch, response };
 }
+
+describe("신청기한과 연결된 안내", () => {
+  it("한 줄에 붙은 신청 원문을 구분하고 기한만 요약한다", () => {
+    const period = "신청장소: 동 주민센터에 신청신청기간: 출생일로부터 1년이내에 신청구비서류： 신분증";
+    expect(applicationFields(period)).toBe("신청장소: 동 주민센터에 신청\n신청기간: 출생일로부터 1년이내에 신청\n구비서류： 신분증");
+    expect(applicationFields("접수처: 시청\n제출서류: 신분증")).toBe("접수처: 시청\n제출서류: 신분증");
+    expect(intakeText({...live, status:"conditional", intakeBasis:"event", period})).toBe("출생일로부터 1년 이내에 신청");
+    const multiple = "신청기간: 1차 공고 참조 신청방법: 방문 접수기간: 추가 접수";
+    expect(intakeText({...live, intakeBasis:"dated", period:multiple})).toBe(multiple);
+  });
+  it("같은 ID도 수집 시점이나 기한이 바뀌면 검색 시점의 안내와 구분한다", () => {
+    const service = {...live, checked:"2027-01-01T01:09:58Z"};
+    expect(sameIntake(service, {...service})).toBe(true);
+    expect(sameIntake(service, {...service, checked:"2027-01-02T01:10:00Z"})).toBe(false);
+    expect(sameIntake(service, {...service, period:"기한 변경"})).toBe(false);
+    expect(sameIntake(service, {...service, validUntil:service.validUntil-1})).toBe(false);
+  });
+});
 
 describe("계정 없는 복지 조회", () => {
   it("모델을 사용할 수 없으면 질문과 지역을 그대로 검색하고 원문을 돌려준다", async () => {
