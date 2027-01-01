@@ -119,6 +119,18 @@ test("exact titles must appear in the request",async()=>{
   assert.equal((await lookupPlan(env,"첫만남이용권 신청", "", "")).question,"첫만남이용권");
   assert.equal(await lookupPlan(env,"육아 지원금", "", ""),null);
 });
+test("an exact Government24 title keeps the source even if the explainer selects no cards",async()=>{
+  const title="장학금 지원";
+  const {env,seen}=fakeEnv({decision:{...plan,intent:"exact_title",title},response:{cards:[],followUp:"어느 지역인가요?"}});
+  const item={id:"G01",title,source:"gov24",gov24:{id:"G01",scope:"unknown"},evidence:{benefit:"대학생 장학금"}};
+  const fetch = env.WELFARE.fetch;
+  env.WELFARE.fetch = (url,options) => url.endsWith("/search")
+    ? Promise.resolve(Response.json({items:[item],intent:"exact_title"})) : fetch(url,options);
+  const result=await (await worker.fetch(searchRequest({question:title}),env)).json();
+  assert.deepEqual(result.items,[item]);
+  assert.equal(result.answerMode,"source");
+  assert.equal(JSON.parse(seen.llm[1].input.input).candidates[0].area,"지역 확인 필요");
+});
 test("LLM can reject the whole set and ask one relevant question",async()=>{
   const {env}=fakeEnv({response:{cards:[],followUp:"어떤 시험을 준비하셨나요?"}});
   const result=await (await worker.fetch(searchRequest(),env)).json();

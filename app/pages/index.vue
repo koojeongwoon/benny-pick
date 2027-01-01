@@ -2,8 +2,9 @@
 import { assess, benefitGuidance, interpret, type CardEvidence, type BenefitGuidance, type Check, type Profile, type Screen, type Prompt } from '~/utils/benefitChat';
 import { youthHousingGuide } from '~/utils/policyText';
 import type { LookupTrace } from '~/utils/lookupTrace';
-type Policy=CardEvidence & {source:string;id:string;title:string;status:string;area?:string;province?:string;checked:string;priority:string;trace?:LookupTrace};
-type Detail={target:string;criteria:string;facts:{scope:string;quote:string;effect:string}[];screening?:Screen|null};
+import { agencyName, areaName, bokjiroUrl, governmentUrl, type PolicySource } from '~/utils/policySources';
+type Policy=CardEvidence & PolicySource & {title:string;status:string;checked:string;priority:string;trace?:LookupTrace};
+type Detail={target:string;criteria:string;benefit?:string;period?:string;method?:string;facts:{scope:string;quote:string;effect:string}[];screening?:Screen|null};
 type Place={label?:string;city?:string;province?:string;choices?:string[];unresolved?:string};
 type Search={keywords?:string[];answerMode?:'source'|'model';context?:string;followUp?:string;items:Policy[];location?:Place|null;intent?:string;childAge?:number|null;reply?:{lead:string;evidenceId:string}|null};
 type Result={p:Policy;check?:Check;guidance:BenefitGuidance;periods:string[];youthHousing:boolean};
@@ -40,8 +41,6 @@ onMounted(() => {
 });
 const key=(p:Policy)=>p.source+'/'+p.id+'/'+p.checked;
 const examples=['용인에서 중학생 손녀를 키워요','천안에서 손자를 키우고 있어요','청년 주거 지원이 궁금해요'];
-const official=(p:Policy)=>'https://www.bokjiro.go.kr/ssis-tbu/twataa/wlfareInfo/moveTWAT52011M.do?wlfareInfoId='+encodeURIComponent(p.id)+'&wlfareInfoReldBztpCd='+(p.source==='central'?'01':'02');
-const areaName=(p:Policy)=>p.source==='central'?'전국':[p.province,p.area].filter(Boolean).join(' ')||'지자체';
 const rank=computed(()=>items.value.map(p=>{
   const s=details[key(p)]?.screening;
   const check=profile.value.grandparent&&s?assess(s,profile.value):undefined;
@@ -144,7 +143,7 @@ async function send(input=draft.value){
       <button v-if="messages.length" :disabled="loading" @click="reset">새 대화</button><span v-else>복지정책 챗봇</span></div></header>
     <main ref="feed">
       <section v-if="!messages.length" class="intro"><h1>어떤 지원을<br/><em>찾고 계세요?</em></h1>
-        <p>사는 곳이나 가족 상황을 편하게 말씀해 주세요.</p>
+        <p>사는 곳이나 가족 상황을 알려주시면<br/>복지로와 정부24에서 함께 찾아볼게요.</p>
         <div class="examples"><button v-for="ex in examples" :key="ex" @click="send(ex)">{{ ex }}</button></div>
       </section>
       <section ref="conversation" aria-label="대화" class="conversation">
@@ -154,6 +153,11 @@ async function send(input=draft.value){
               <article v-for="{p,check,guidance,periods,youthHousing} in line.rows" :key="key(p)" class="policy">
                 <div class="meta"><span>{{ areaName(p) }}{{ p.regionalExample?' · 지역 사례':'' }}</span><span>{{ p.status==='open'?'접수 중':'현재 접수 여부 확인 필요' }}</span></div>
                 <h2>{{ p.title }}</h2>
+                <div class="provider">
+                  <span>{{ p.source==='gov24' ? '정부24' : p.gov24 ? '복지로 · 정부24' : '복지로' }}</span>
+                  <small v-if="agencyName(p)">{{ agencyName(p) }}</small>
+                </div>
+                <p v-if="p.gov24 && p.source!=='gov24' && p.gov24.title!==p.title" class="alias">정부24 사업명 · {{ p.gov24.title }}</p>
                 <div v-if="guidance.length" class="guidance">
                   <section v-for="part in guidance" :key="part.title">
                     <h3>{{ part.title }}</h3>
@@ -165,12 +169,26 @@ async function send(input=draft.value){
                   </section>
                 </div>
                 <p v-for="period in periods" :key="period" class="intake-period">{{ period }}</p>
-                <a :href="official(p)" target="_blank" rel="noopener noreferrer">복지로에서 사업 확인 ↗</a>
+                <div v-if="bokjiroUrl(p) || governmentUrl(p)" class="sources">
+                  <a v-if="bokjiroUrl(p)" :href="bokjiroUrl(p)" target="_blank" rel="noopener noreferrer">복지로에서 사업 확인 ↗</a>
+                  <a v-if="governmentUrl(p)" :href="governmentUrl(p)" target="_blank" rel="noopener noreferrer">정부24에서 사업 확인 ↗</a>
+                </div>
                 <details @toggle="($event.target as HTMLDetailsElement).open && detail(p)">
                   <summary>지원 조건 자세히 보기</summary>
                   <ul v-if="check?.reasons.length"><li v-for="reason in check.reasons" :key="reason">{{ reason }}</li></ul>
                   <p v-if="errors[key(p)]">{{ errors[key(p)] }} <button @click="detail(p)">다시 조회</button></p>
                   <div v-else-if="details[key(p)]" class="policy-detail">
+                    <template v-if="p.source==='gov24'">
+                      <section v-if="details[key(p)]!.benefit">
+                        <h3>지원 내용 원문</h3><p>{{ details[key(p)]!.benefit }}</p>
+                      </section>
+                      <section v-if="details[key(p)]!.period">
+                        <h3>신청기한</h3><p>{{ details[key(p)]!.period }}</p>
+                      </section>
+                      <section v-if="details[key(p)]!.method && details[key(p)]!.method!=='직접입력'">
+                        <h3>신청 방법</h3><p>{{ details[key(p)]!.method }}</p>
+                      </section>
+                    </template>
                     <template v-if="youthHousing && youthGuides[key(p)]">
                       <dl v-if="youthGuides[key(p)]!.priorities.length" class="priorities">
                         <div v-for="(row,n) in youthGuides[key(p)]!.priorities" :key="n">
@@ -186,13 +204,14 @@ async function send(input=draft.value){
                   </div>
                   <p v-else>지원 대상을 불러오고 있어요…</p>
                 </details>
-                <ChatLookupTrace v-if="p.trace" :trace="p.trace" :policy-id="p.id" :priority="p.priority" :area="p.area" :province="p.province" />
+                <ChatLookupTrace v-if="p.trace" :trace="p.trace" :policy-id="p.id" :priority="p.priority" :area="p.area" :province="p.province"
+                  :government-id="p.gov24?.id" :grouped="p.source!=='gov24' && !!p.gov24" />
               </article>
             </ChatBenefitCarousel>
             <details v-if="line.excluded.length" class="more" :open="!line.rows.length">
               <summary>말씀하신 조건과 맞지 않는 지원 {{ line.excluded.length }}개</summary>
               <ul><li v-for="{p,check} in line.excluded" :key="key(p)">
-                <a :href="official(p)" target="_blank" rel="noopener noreferrer">{{ p.title }} ↗</a>
+                <a :href="bokjiroUrl(p) || governmentUrl(p)" target="_blank" rel="noopener noreferrer">{{ p.title }} ↗</a>
                 <p v-for="reason in check?.reasons" :key="reason">{{ reason }}</p>
               </li></ul>
             </details>
@@ -202,7 +221,7 @@ async function send(input=draft.value){
         <p v-if="loading" class="bot" role="status">확인하고 있어요…</p>
         <div v-if="choices.length && !loading" class="examples"><button v-for="choice in choices" :key="choice" @click="send(choice)">{{ choice }}</button></div>
       </section>
-      <footer>자료 제공 · 한국사회보장정보원<br/>검색과 답변 생성을 위해 질문과 직전 대화의 일부를 OpenAI에 전송해요. 주민등록번호나 연락처는 입력하지 마세요.</footer>
+      <footer>자료 제공 · 한국사회보장정보원 복지로 · 행정안전부 정부24<br/>검색과 답변 생성을 위해 질문과 직전 대화의 일부를 OpenAI에 전송해요. 주민등록번호나 연락처는 입력하지 마세요.</footer>
     </main>
     <form @submit.prevent="send()">
       <label class="sr-only" for="chat">메시지</label>
@@ -234,14 +253,19 @@ form{display:flex;align-items:center;gap:8px;margin-block:4px max(12px,env(safe-
 input{flex:1;min-width:0;font-size:16px;border:0;border-radius:8px}form button{background:#155fa9;color:white;padding:8px 15px;border-radius:9px}button:disabled{opacity:.5}
 .results{display:grid;gap:10px;min-width:0;scroll-margin-top:16px}
 .policy,.more{background:white;border:1px solid #d5e0e7;border-radius:14px;padding:clamp(14px,3vw,20px);overflow-wrap:anywhere}
-.policy h2{margin:6px 0 14px;font-size:1.2rem;font-weight:750;line-height:1.35;letter-spacing:-.025em}
+.policy h2{margin:6px 0 8px;font-size:1.2rem;font-weight:750;line-height:1.35;letter-spacing:-.025em}
+.provider,.sources{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px}
+.provider{margin-bottom:14px;color:#516675;line-height:1.45}
+.provider span{padding:3px 8px;background:#eef5fc;border-radius:6px;color:#15558e;font-size:.8rem;font-weight:700}
+.provider small,.policy .alias{font-size:.84rem}
+.policy .alias{margin:-6px 0 12px;color:#516675}
 .meta{display:flex;gap:6px 12px;flex-wrap:wrap;justify-content:space-between;color:#516675;font-size:.85rem}
 .meta span:first-child{color:#195784;font-weight:650}
 .guidance{display:grid;gap:12px}.policy h3{margin-bottom:3px;font-size:.91rem;font-weight:750}
 .policy p,.policy li,.more p{font-size:.94rem;line-height:1.55}
 .policy .evidence{border:0;padding:0;margin-top:5px;font-size:.85rem}
 .evidence blockquote{margin-top:6px;padding:8px 12px;border-left:3px solid #abc7dd;background:#f4f8fc;color:#38556e;line-height:1.6}
-.policy-detail{margin-top:12px}
+.policy-detail{display:grid;gap:12px;margin-top:12px}
 .priorities{display:grid;gap:10px}
 .priorities>div{display:grid;grid-template-columns:auto 1fr;align-items:start;gap:8px;padding:9px 10px;background:#f5f8fb;border-radius:8px}
 .priorities dt{color:#195784;font-weight:750;font-size:.86rem;line-height:1.6}
@@ -251,6 +275,7 @@ input{flex:1;min-width:0;font-size:16px;border:0;border-radius:8px}form button{b
 .policy details{border-top:1px solid #e5edf2;padding-top:10px}
 .policy details p{white-space:pre-line}
 summary,a{color:#155fa9;font-weight:650;cursor:pointer}
-.policy > a{display:inline-block;margin-top:13px;font-size:.94rem}
+.sources{margin-top:12px;column-gap:16px;font-size:.92rem}
+.sources a{padding:5px 0}
 footer{border-top:1px solid #dce5ec;margin-top:auto;padding-top:12px;word-break:keep-all}
 </style>

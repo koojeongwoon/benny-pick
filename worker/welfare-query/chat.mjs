@@ -147,6 +147,7 @@ const CARD_PROMPT = `당신은 차분한 한국어 복지 상담사입니다. �
 첫 사업을 근거로 lead에서 질문에 답하고, 각 카드의 why에는 질문과 지원 내용의 연결점만 짧게 서술하세요. 조건과 금액을 되풀이하지 말고 사업 자체를 설명하세요.
 nextStep은 담당자에게 물어볼 구체적인 질문 한 문장입니다. 반드시 물음표로 끝내세요. 사용자가 직접 물을 수 있게 쓰세요. 사업마다 다른 서류나 기한, 대상 조건 중 중요한 하나를 고르세요. 원문 신청 방법은 별도로 표시하므로 절차를 요약하거나 자격 조건을 단정하지 마세요.
 중요: regionalExample=true면 lead에서 반드시 지역명을 밝히고 followUp에서 거주지를 물으세요. 지역 예시입니다. 자격을 판정하지 마세요.
+지역 확인 필요로 표시된 사업은 전국 사업으로 소개하지 마세요. 소관기관의 소재지로 수급 지역을 추측하지 마세요.
 올바른 문체 예시 (내용을 복사하지 마세요)
 lead "원주시에는 퇴원 후 집에서 식사를 챙기기 어려울 때 이용할 수 있는 식사 배달 사업이 있어요."
 why "혼자 생활하는 퇴원 환자를 대상으로, 회복 기간에 도시락을 보내 주는 사업이에요."
@@ -174,7 +175,8 @@ function verifiedLine(text, quote, fields, area) {
 
 export async function explainResults(env, question, result, previousQuestion = "") {
   const candidates = result.items.slice(0, 6).map(p => ({
-    id:p.id, title:p.title, area:[p.province,p.area].filter(Boolean).join(" ") || "전국",
+    id:p.id, title:p.title, area:[p.province,p.area].filter(Boolean).join(" ") ||
+      (p.source === "gov24" && p.gov24?.scope !== "national" ? "지역 확인 필요" : "전국"),
     regionalExample:Boolean(p.regionalExample),
     evidence:{title:p.title, ...p.evidence, match:p.trace?.matches?.find(m => m.quote && m.field !== "rdfs:label")?.quote ?? p.evidence?.match},
   }));
