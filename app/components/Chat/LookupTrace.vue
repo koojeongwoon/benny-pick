@@ -24,11 +24,15 @@ defineProps<{
         <p v-if="trace.retrieval.by==='identifier'">입력한 공고번호로 직접 조회했어요.</p>
         <p v-else-if="trace.retrieval.by==='catalogue'">AI 해석 없이 질문에 나온 조건을 정책 분류와 대조했어요.</p>
         <p v-else-if="trace.retrieval.by==='literal'">AI 해석 없이 입력한 문구로 조회했어요.</p>
+        <p v-else-if="trace.retrieval.planVersion===2">AI가 선택한 조회 방식과 실제 검색 조건을 대조했어요.</p>
         <p v-else-if="trace.retrieval.requested==='notices'">지정한 출처에서 AI가 검색 조건을 골랐어요.</p>
         <p v-else-if="trace.retrieval.requested">AI가 선택한 방식 · {{ lookupOperations[trace.retrieval.requested] }}</p>
         <p v-else>AI가 질문에서 검색 조건을 골랐어요.</p>
         <p>실제 조회 방식 · {{ lookupOperations[trace.retrieval.operation] }}</p>
-        <p v-if="trace.retrieval.keywordMode">검색어 조건 · {{ trace.retrieval.keywordMode==='all' ? '모두 일치' : '하나 이상 일치' }}</p>
+        <p v-if="trace.retrieval.area">검색 지역 · {{ trace.retrieval.area }}</p>
+        <p v-if="trace.retrieval.phase">접수 시기 · {{ trace.retrieval.phase==='open' ? '접수 중만' : trace.retrieval.phase==='upcoming' ? '접수 예정만' : '접수 예정 포함' }}</p>
+        <p v-if="trace.retrieval.terms?.length">{{ trace.retrieval.keywordMode==='any' ? '하나 이상 일치' : '필수 검색어' }} · {{ trace.retrieval.terms.join(' / ') }}</p>
+        <p v-else-if="trace.retrieval.keywordMode">검색어 조건 · {{ trace.retrieval.keywordMode==='all' ? '모두 일치' : '하나 이상 일치' }}</p>
         <p v-if="trace.retrieval.conceptLabels?.length">검색에 쓴 분류 · {{ trace.retrieval.conceptLabels.join(' / ') }}</p>
       </section>
       <section v-if="grouped">

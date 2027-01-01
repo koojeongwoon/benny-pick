@@ -83,20 +83,21 @@ export default {
     try {
       const byId = route === "/search" && noticePlatform(body.question) === "lh"
         && /(?:^|\D)(?!(?:19|20)\d{6}(?!\d))\d{8,24}(?!\d)/.test(body.question);
-      const plan = route === "/search" && !byId
+      const proposal = route === "/search" && !byId
         ? await lookupPlan(env, body.question, body.area, body.prior_area, body.prior_intent, previousQuestion, previousKeywords)
         : null;
+      const plan = proposal?.invalidPlan ? null : proposal;
       if (plan?.clarify) return Response.json({items:[], followUp:plan.clarify}, {headers});
       const {context, requestedOperation, ...query} = plan ?? {};
       // A direct identifier never widens. For ordinary questions the catalogue
       // can recover explicitly stated axes if an exact literal returns nothing.
       if (route === "/search" && !plan) {
         const literal = body.question.trim();
-        if (!byId && !noticePlatform(literal)) query.fallback = "catalogue";
+        if (!byId && !proposal?.invalidPlan && !noticePlatform(literal)) query.fallback = "catalogue";
         query.intent = literal.length >= 2 && literal.length <= 30 ? "general" : "exact_title";
         query.decision = JSON.stringify({concepts:[], phrases:query.intent === "general" ? [literal] : []});
       }
-      if (plan) narrowTerms(query, query.area || body.area);
+      if (plan && !requestedOperation) narrowTerms(query, query.area || body.area);
       const response = await welfare(env, route, {...body,...query});
       if (response.status !== 200) return error([400, 404, 429].includes(response.status) ? response.status : 503);
       if (route === "/search") {
@@ -104,10 +105,21 @@ export default {
         let intent = result.intent ?? plan?.intent;
         const needsArea = result.location?.choices?.length || result.location?.unresolved;
         if (needsArea) return Response.json({...result, intent}, {headers});
-        // When only the catalogue identified the area, redo the bounded keyword
-        // lookup once, without paying for another routing decision or losing good
-        // matches beyond the first six cards.
-        if (plan && narrowTerms(query, result.location?.label)) {
+        if (requestedOperation) {
+          const selected = JSON.parse(query.decision);
+          const ran = result.retrieval;
+          if (ran?.planVersion !== 2 || ran.operation !== requestedOperation || ran.phase !== selected.phase
+              || ran.keywordMode !== selected.keywordMode
+              || JSON.stringify(ran.concepts) !== JSON.stringify(selected.concepts)
+              || JSON.stringify(ran.usedTerms) !== JSON.stringify(selected.phrases)
+              || (selected.phase !== "any" && result.items.some(i=>i.status!==selected.phase))) {
+            console.warn("welfare", "query plan mismatch");
+            return error(503);
+          }
+        }
+        // An older gateway can sometimes identify the area on the first run.
+        // Only legacy lookups may be narrowed a second time.
+        if (plan && !requestedOperation && narrowTerms(query, result.location?.label)) {
           const refined = await welfare(env, route, {...body,...query});
           if (!refined.ok) return error(503);
           result = currentResults(await refined.json());
@@ -116,7 +128,7 @@ export default {
         const retrieval = {
           by:byId ? "identifier" : plan ? "model" :
             result.retrieval?.by === "catalogue" ? "catalogue" : "literal",
-          ...(requestedOperation ? {requested:requestedOperation} : {}),
+          ...(requestedOperation ? {requested:requestedOperation,planVersion:2,phase:result.retrieval.phase} : {}),
           operation:result.retrieval?.operation ?? (noticePlatform(body.question) ? "notices" :
             intent === "exact_title" ? "title" : plan ? "legacy" : "terms"),
           concepts:result.retrieval?.concepts ?? [],

@@ -35,7 +35,7 @@ function searchRequest(input = {question: "스물셋인데 자취방 구하는 �
 const plan = {eventName:"",intent:"youth_housing", continues:false, keywords:[], concepts:[], title:"",area:"",childAge:-1,clarify:""};
 const guide = {id:row.id,why:"기존주택을 전세로 빌려 주는 사업이에요.",whyQuote:"기존주택 전세임대 지원",
   nextStep:"주민센터에 신청서를 언제까지 내야 하나요?",stepQuote:"주민센터에 신청서 제출"};
-function fakeEnv({block=false, status=200, incomplete=false, decision=plan, response={cards:[guide],lead:"전세임대 지원을 확인해 보세요.",leadQuote:guide.whyQuote,followUp:""}}={}) {
+function fakeEnv({block=false, status=200, incomplete=false, rawText, decision=plan, response={cards:[guide],lead:"전세임대 지원을 확인해 보세요.",leadQuote:guide.whyQuote,followUp:""}}={}) {
   const seen={llm:[],search:[],budget:[],settled:[]};
   mock.method(globalThis, "fetch", async (req) => {
     const url=req.url, input=await req.json();
@@ -44,7 +44,7 @@ function fakeEnv({block=false, status=200, incomplete=false, decision=plan, resp
     const answer=input.text.format.schema.properties.intent?decision:response;
     return Response.json({
       status:incomplete?"incomplete":"completed", usage:{input_tokens:100,output_tokens:20},
-      output:[{type:"reasoning"},{type:"message",role:"assistant",content:[{type:"output_text",text:JSON.stringify(answer)}]}],
+      output:[{type:"reasoning"},{type:"message",role:"assistant",content:[{type:"output_text",text:rawText ?? JSON.stringify(answer)}]}],
     });
   });
   return {seen,env:{
@@ -280,18 +280,21 @@ test("a place detected by the catalogue can narrow an inferred query without a s
   assert.deepEqual(result.keywords,["전세대출"]);
 });
 
+const part = (text,role) => ({text,role});
+const facet = (id,text) => ({id,text});
 const operators = ["title","facets","combined","terms","profile","notices"];
-function routedEnv(decision,{override,block=false,source="gov24"}={}) {
-  const fixture = fakeEnv({decision:{...plan,intent:"general",keywordMode:"any",...decision},block});
+function routedEnv(decision,{override,block=false,source="gov24",rawText,incomplete=false}={}) {
+  const fixture = fakeEnv({decision:{continues:false,parts:[],carried:[],concepts:[],intent:"general",childAge:-1,clarify:"",...decision},block,rawText,incomplete});
   const {env,seen}=fixture;
   const operations=Object.fromEntries(operators.map(k=>[k,k]));
-  const concepts={...capabilities.concepts,"purpose/housing":"주거·주택","stage/청년":"청년"};
+  const concepts={...capabilities.concepts,"purpose/housing":"주거·주택","stage/청년":"청년","purpose/finance":"대출·저축"};
   env.WELFARE.fetch=async(url,req)=>{
-    if (url.endsWith("/capabilities")) return Response.json({...capabilities,operations,concepts,keywordModes:{all:"모두",any:"하나"}});
+    if (url.endsWith("/capabilities")) return Response.json({...capabilities,planVersion:2,operations,concepts,keywordModes:{all:"모두",any:"하나"}});
     const query=JSON.parse(req.body);
     seen.search.push(query);
     const selected=JSON.parse(query.decision);
     const retrieval=override ?? (selected.operation && {operation:selected.operation,
+      planVersion:selected.planVersion,phase:selected.phase,usedTerms:selected.phrases,
       concepts:selected.concepts,keywordMode:selected.keywordMode,conceptLabels:selected.concepts.map(k=>concepts[k])});
     return Response.json({items:[{...row,source,id:"0000061230",intakeBasis:"dated",status:"upcoming",
       startsAt:live.validUntil+500}],intent:query.intent,retrieval});
@@ -299,34 +302,34 @@ function routedEnv(decision,{override,block=false,source="gov24"}={}) {
   return fixture;
 }
 test("the model combines a concept and a noun and only the server executes the search",async()=>{
-  const {env,seen}=routedEnv({operation:"combined",area:"강동구",keywords:["강동구","등록금"],concepts:["purpose/school"]});
+  const {env,seen}=routedEnv({operation:"combined",parts:[part("강동구","area"),part("등록금","must"),part("지원","request")],concepts:[facet("purpose/school","등록금")]});
   const out=await (await worker.fetch(searchRequest({question:"강동구 등록금 지원"}),env)).json();
   assert.equal(seen.llm.length,1);
   const schema=seen.llm[0].input.text.format.schema;
   assert.equal(schema.required.includes("operation"),true);
   assert.deepEqual(schema.properties.operation.enum.sort(),operators.filter(k=>k!=="notices").sort());
-  assert.deepEqual(JSON.parse(seen.search[0].decision),{operation:"combined",concepts:["purpose/school"],phrases:["등록금"]});
+  assert.deepEqual(JSON.parse(seen.search[0].decision),{planVersion:2,operation:"combined",concepts:["purpose/school"],phrases:["등록금"],phase:"any"});
   assert.equal(seen.search[0].area,"강동구");
   assert.equal("requestedOperation" in seen.search[0],false);
   assert.equal(out.answerMode,"source");
-  assert.deepEqual(out.retrieval,{by:"model",requested:"combined",operation:"combined",concepts:["purpose/school"],conceptLabels:["학비"]});
+  assert.deepEqual(out.retrieval,{by:"model",requested:"combined",operation:"combined",planVersion:2,phase:"any",concepts:["purpose/school"],conceptLabels:["학비"]});
 });
 test("ask for both loan type and interest while accepting synonymous alternatives",async()=>{
   for (const [keywords,keywordMode] of [[["전세대출","이자"],"all"],[["전역","제대"],"any"]]){
-    const {env,seen}=routedEnv({operation:"terms",keywords,keywordMode});
+    const {env,seen}=routedEnv({operation:"terms",parts:keywords.map(k=>part(k,keywordMode==="all"?"must":"alternative"))});
     const out=await (await worker.fetch(searchRequest({question:keywords.join(" ")}),env)).json();
     assert.equal(JSON.parse(seen.search[0].decision).keywordMode,keywordMode);
     assert.equal(out.retrieval.keywordMode,keywordMode);
   }
 });
-test("the server's full-title correction is distinct from the requested operation",async()=>{
-  const {env}=routedEnv({operation:"terms",keywords:["아동"]},{override:{operation:"title",concepts:[],conceptLabels:[]}});
-  const out=await (await worker.fetch(searchRequest({question:"제주 아동건강체험활동비"}),env)).json();
-  assert.equal(out.retrieval.requested,"terms");
-  assert.equal(out.retrieval.operation,"title");
+test("the server cannot silently replace a verified literal query with a different operation",async()=>{
+  const {env}=routedEnv({operation:"terms",parts:[part("제주","area"),part("아동건강체험활동비","must")]},{override:{operation:"title",concepts:[],conceptLabels:[]}});
+  const response=await worker.fetch(searchRequest({question:"제주 아동건강체험활동비"}),env);
+  assert.equal(response.status,503);
+  assert.deepEqual(await response.json(),{});
 });
 test("a title search keeps application phase and location in the question",async()=>{
-  const {env,seen}=routedEnv({operation:"title",intent:"exact_title",title:"반려식물 보급",area:"송파구"});
+  const {env,seen}=routedEnv({operation:"title",intent:"exact_title",parts:[part("송파구","area"),part("반려식물 보급","title"),part("접수 예정","upcoming")]});
   const question="송파구 반려식물 보급 접수 예정";
   await worker.fetch(searchRequest({question}),env);
   assert.equal(seen.search[0].question,question);
@@ -334,8 +337,9 @@ test("a title search keeps application phase and location in the question",async
 });
 test("LH and youth use the model's search conditions and retain the original source and schedule",async()=>{
   for (const [question,source] of [["부산 LH 청년 매입임대","lh"],["부산 온통청년 청년 주거","youth"]]) {
-    const {env,seen}=routedEnv({operation:"notices",area:"부산",keywords:source==="lh"?["매입임대"]:[],
-      concepts:["purpose/housing","stage/청년"]},{source});
+    const {env,seen}=routedEnv({operation:"notices",parts:[part("부산","area"),part(source==="lh"?"LH":"온통청년","source"),
+      part("청년","topic"),source==="lh"?part("매입임대","must"):part("주거","topic")],
+      concepts:[facet("purpose/housing",source==="lh"?"매입임대":"주거"),facet("stage/청년","청년")]},{source});
     const out=await (await worker.fetch(searchRequest({question}),env)).json();
     assert.equal(seen.llm.length,1);
     assert.deepEqual(seen.llm[0].input.text.format.schema.properties.operation.enum,["notices"]);
@@ -349,7 +353,7 @@ test("LH and youth use the model's search conditions and retain the original sou
   }
 });
 test("LH identifiers bypass the model but a date is not an identifier",async()=>{
-  const {env,seen}=routedEnv({operation:"notices"},{source:"lh"});
+  const {env,seen}=routedEnv({operation:"notices",parts:[part("LH","source"),part("20270104 접수 예정","upcoming")]},{source:"lh"});
   for(const id of ["0000061230","2015122300021234"]){
     const question="LH "+id;
     const out=await (await worker.fetch(searchRequest({question}),env)).json();
@@ -363,7 +367,7 @@ test("LH identifiers bypass the model but a date is not an identifier",async()=>
 });
 test("bad operations, a missing key and the daily cap never become model searches",async()=>{
   for(const reason of ["invalid","missing","budget"]) {
-    const {env,seen}=routedEnv({operation:reason==="invalid"?"unlisted":"facets",concepts:["purpose/school"]},{block:reason==="budget"});
+    const {env,seen}=routedEnv({operation:reason==="invalid"?"unlisted":"facets",parts:[part("학비","topic")],concepts:[facet("purpose/school","학비")]},{block:reason==="budget"});
     if(reason==="missing")delete env.OPENAI_API_KEY;
     const out=await (await worker.fetch(searchRequest({question:"학비"}),env)).json();
     assert.equal(out.retrieval.by,"literal");
@@ -373,22 +377,26 @@ test("bad operations, a missing key and the daily cap never become model searche
 });
 
 test("an area or phase follow-up can keep the source without leaking it into the next question",async()=>{
-  const {env}=routedEnv({operation:"notices",continues:true});
+  const {env}=routedEnv({operation:"notices",continues:true,
+    parts:[part("접수 중만","open"),part("보여줘","request")],carried:[part("LH","source"),part("행복주택","must")]});
   const previous="시흥시 LH 행복주택";
   const next=await lookupPlan(env,"접수 중만 보여줘","","시흥시","",previous,["행복주택"]);
   assert.equal(next.question,"LH 접수 중만 보여줘");
+  assert.equal(JSON.parse(next.decision).phase,"open");
   assert.deepEqual(JSON.parse(next.decision).phrases,["행복주택"]);
-  assert.equal(await lookupPlan(env,"접수 중만 보여줘","",""),null);
-  const fresh=routedEnv({operation:"terms",keywords:["등록금"],continues:false});
+  assert.deepEqual(await lookupPlan(env,"접수 중만 보여줘","",""),{invalidPlan:true});
+  const fresh=routedEnv({operation:"terms",parts:[part("등록금","must"),part("지원","request")],continues:false});
   const other=await lookupPlan(fresh.env,"등록금 지원","","","",previous,["행복주택"]);
   assert.equal(other.question,"등록금 지원");
   assert.deepEqual(JSON.parse(other.decision).phrases,["등록금"]);
 });
 test("an exact name from context cannot remove a new phase filter",async()=>{
-  const {env}=routedEnv({operation:"title",intent:"exact_title",continues:true,title:"반려식물 보급"});
+  const {env}=routedEnv({operation:"title",intent:"exact_title",continues:true,
+    parts:[part("접수 예정","upcoming")],carried:[part("반려식물 보급","title")]});
   const next=await lookupPlan(env,"접수 예정","","송파구","","송파구 반려식물 보급");
   assert.equal(next.question,"반려식물 보급 접수 예정");
-  assert.equal(await lookupPlan(env,"접수 예정","반려식물 보급","","","다른 질문"),null);
+  assert.equal(JSON.parse(next.decision).phase,"upcoming");
+  assert.deepEqual(await lookupPlan(env,"접수 예정","반려식물 보급","","","다른 질문"),{invalidPlan:true});
 });
 
 test("the catalogue can use explicit axes when the AI reservation fails, without claiming AI routing",async()=>{
@@ -409,12 +417,85 @@ test("the catalogue can use explicit axes when the AI reservation fails, without
   assert.equal(seen.llm.length,0);
   assert.deepEqual(out.keywords,[]);
 });
-test("a conversational synonym removed by the server cannot reappear as a required keyword in follow-ups",async()=>{
-  const {env}=routedEnv({operation:"combined",keywords:["자취"],concepts:["purpose/housing","stage/청년"]},{
+test("the server cannot silently drop a model-selected requirement",async()=>{
+  const {env}=routedEnv({operation:"combined",parts:[part("부산","area"),part("에서","request"),part("자취","must"),
+    part("할 집을 찾는","request"),part("청년","topic")],concepts:[facet("purpose/housing","자취"),facet("stage/청년","청년")]},{
     override:{operation:"facets",concepts:["purpose/housing","stage/청년"],conceptLabels:["주거·주택","청년"],usedTerms:[]}});
-  const out=await (await worker.fetch(searchRequest({question:"부산에서 자취할 집을 찾는 청년"}),env)).json();
+  const response=await worker.fetch(searchRequest({question:"부산에서 자취할 집을 찾는 청년"}),env);
+  assert.equal(response.status,503);
+  assert.deepEqual(await response.json(),{});
+});
+
+test("a single structured answer binds the entire question to the executed query",async()=>{
+  const parts=[part("청주","area"),part("전세대출","must"),part("이자","must")];
+  const {env,seen}=routedEnv({operation:"combined",parts,concepts:[facet("purpose/finance","전세대출")]});
+  const out=await (await worker.fetch(searchRequest({question:"청주 전세대출 이자"}),env)).json();
+  assert.equal(seen.search.length,1);
+  assert.equal(seen.llm.length,1);
+  const format=seen.llm[0].input.text.format;
+  assert.equal(format.strict,true);
+  for(const schema of [format.schema,format.schema.properties.parts.items,format.schema.properties.concepts.items]){
+    assert.equal(schema.additionalProperties,false);
+    assert.deepEqual(schema.required,Object.keys(schema.properties));
+  }
+  const query=seen.search[0];
+  assert.equal(query.area,"청주");
+  assert.deepEqual(JSON.parse(query.decision),{planVersion:2,operation:"combined",phase:"any",
+    concepts:["purpose/finance"],phrases:["전세대출","이자"],keywordMode:"all"});
+  assert.deepEqual(out.keywords,["전세대출","이자"]);
   assert.equal(out.retrieval.by,"model");
-  assert.equal(out.retrieval.requested,"combined");
-  assert.equal(out.retrieval.operation,"facets");
-  assert.deepEqual(out.keywords,[]);
+  assert.equal(out.retrieval.planVersion,2);
+  assert.equal(out.answerMode,"source");
+  assert.ok(!("parts" in query) && !("carried" in query));
+});
+
+test("a malformed or incomplete plan cannot widen to facets, retry the model or inject terms",async()=>{
+  const area=part("청주","area"), product=part("전세대출","must"), interest=part("이자","must");
+  const good={operation:"combined",parts:[area,product,interest],concepts:[facet("purpose/finance","전세대출")]};
+  const question="청주 전세대출 이자";
+  for(const bad of [{operation:"facets"},
+      {operation:"facets",parts:[area,part("전세대출","topic"),part("이자","topic")],
+        concepts:[facet("purpose/housing","전세대출"),facet("purpose/finance","이자")]},
+      {parts:[area,product]}, {parts:[]}, {parts:[area,interest,product]},
+      {parts:[area,product,product,interest]}, {parts:[part("충주","area"),product,interest]},
+      {parts:[area,product,part("이자","alternative")]}, {parts:[area,product,part("이자","topic")]},
+      {parts:[area,product,{...interest,route:"broad"}]}, {parts:[area,null,interest]},
+      {concepts:[facet("purpose/housing","주택")]}, {concepts:[facet("purpose/invented","이자")]},
+      {concepts:[facet("purpose/finance","청주")]}, {concepts:[]}, {intent:"exact_title"},
+      {carried:[part("학자금","must")]},{continues:true},{childAge:5},{sparql:"invalid"}]){
+    const {env,seen}=routedEnv({...good,...bad});
+    const out=await (await worker.fetch(searchRequest({question}),env)).json();
+    assert.equal(seen.llm.length,1);assert.equal(seen.search.length,1);
+    assert.equal(out.retrieval.by,"literal");
+    assert.deepEqual(JSON.parse(seen.search[0].decision),{concepts:[],phrases:[question]});
+    assert.equal(seen.search[0].fallback,undefined);
+    assert.equal(seen.search[0].area,"");
+    assert.ok(!("sparql" in seen.search[0]));
+  }
+});
+
+test("truncated, null and incomplete model responses stay literal without another AI request",async()=>{
+  for (const settings of [{rawText:'{"parts":['},{rawText:'null'},{incomplete:true}]) {
+    const {env,seen}=routedEnv({operation:"terms",parts:[part("등록금","must")]},settings);
+    const out=await (await worker.fetch(searchRequest({question:"등록금"}),env)).json();
+    assert.equal(out.retrieval.by,"literal");
+    assert.equal(seen.search.length,1);
+    assert.equal(seen.search[0].fallback,undefined);
+    assert.equal(seen.llm.length,1);
+    assert.equal(seen.settled.length,1);
+  }
+});
+
+test("the executed mandatory terms, phase and concept list must match the verified plan",async()=>{
+  const base={planVersion:2,operation:"combined",phase:"any",concepts:["purpose/finance"],
+    usedTerms:["전세대출","이자"],keywordMode:"all"};
+  for(const change of [{phase:"open"},{usedTerms:["이자"]},{keywordMode:"any"},{concepts:[]},{planVersion:1}]){
+    const {env,seen}=routedEnv({operation:"combined",
+      parts:[part("전세대출","must"),part("이자","must")],concepts:[facet("purpose/finance","전세대출")]},
+      {override:{...base,...change}});
+    const res=await worker.fetch(searchRequest({question:"전세대출 이자"}),env);
+    assert.equal(res.status,503);
+    assert.equal(seen.llm.length,1);
+    assert.equal(seen.search.length,1);
+  }
 });

@@ -44,6 +44,10 @@ export type RetrievalPlan = {
   concepts: string[];
   conceptLabels: string[];
   keywordMode?: 'all' | 'any';
+  planVersion?: 2;
+  phase?: 'open' | 'upcoming' | 'any';
+  terms?: string[];
+  area?: string;
 };
 
 export type LookupTrace = {

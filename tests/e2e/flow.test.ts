@@ -70,6 +70,28 @@ describe("베니픽 공개 홈", async () => {
     }finally{await page.close();}
   },30000);
 
+  test.each([375,1280])("조회 근거에서 지역, 필수어와 접수 시기를 확인한다 (%i)",async width=>{
+    const page=await createPage(undefined,{viewport:{width,height:860}});
+    const item={...live,id:"571000000190",title:"청주시 청년 전세자금 대출이자 지원",source:"gov24",area:"청주시",
+      province:"충청북도",evidence:{benefit:"전세자금 대출 이자 지원"},priority:"20",
+      trace:{source:"gov24",matches:[],evidence:[],points:[{reason:"keyword",points:20}]}};
+    const retrieval={by:"model",planVersion:2,requested:"combined",operation:"combined",phase:"any",
+      keywordMode:"all",concepts:["purpose/finance"],conceptLabels:["대출·저축"]};
+    await page.route("**/api/beta/search",r=>r.fulfill({json:{items:[item],retrieval,
+      location:{label:"충청북도 청주시"},keywords:["전세대출","이자"]}}));
+    try{
+      await page.goto(url("/"),{waitUntil:"hydration"});
+      await page.getByLabel("메시지").fill("청주 전세대출 이자");
+      await page.getByRole("button",{name:"보내기"}).click();
+      await page.getByText("조회 경로 보기").click();
+      for (const label of ["필수 검색어 · 전세대출 / 이자","검색 지역 · 충청북도 청주시","접수 시기 · 접수 예정 포함",
+        "실제 조회 방식 · 정책 분류와 원문 검색","검색에 쓴 분류 · 대출·저축"]){
+        await page.getByText(label,{exact:true}).waitFor({timeout:4000});
+      }
+      expect(await page.locator(".lookup-trace").evaluate(e=>e.scrollWidth<=e.clientWidth)).toBe(true);
+    }finally{await page.close();}
+  },30000);
+
   test.each([true,false])("공고 열람 중 정기 수집에서 같은 버전만 유지한다 (일치 %s)", async same => {
     const page=await createPage(undefined,{viewport:{width:375,height:812}});
     const now=Math.floor(Date.now()/1000);
