@@ -19,6 +19,12 @@ function updateActive() {
       ? index : closest, 0);
 }
 
+watch(() => props.count, async count => {
+  active.value = Math.min(active.value, Math.max(0, count - 1));
+  await nextTick();
+  updateActive();
+});
+
 function move(index:number) {
   const scroller = track.value;
   if (!scroller) return;

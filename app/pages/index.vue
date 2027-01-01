@@ -2,13 +2,14 @@
 import { assess, benefitGuidance, interpret, type CardEvidence, type BenefitGuidance, type Check, type Profile, type Screen, type Prompt } from '~/utils/benefitChat';
 import { youthHousingGuide } from '~/utils/policyText';
 import type { LookupTrace } from '~/utils/lookupTrace';
-import { agencyName, areaName, bokjiroUrl, governmentUrl, type PolicySource, type GovernmentNotice } from '~/utils/policySources';
-type Policy=CardEvidence & PolicySource & {title:string;status:string;checked:string;priority:string;trace?:LookupTrace};
-type Detail={target:string;criteria:string;benefit?:string;period?:string;method?:string;agency?:string;gov24?:GovernmentNotice;facts:{scope:string;quote:string;effect:string}[];screening?:Screen|null};
+import { currentIntake } from '../../worker/welfare-query/intake.mjs';
+import { agencyName, areaName, bokjiroUrl, governmentUrl, intakeLabel, intakeText, type Intake, type PolicySource, type GovernmentNotice } from '~/utils/policySources';
+type Policy=CardEvidence & PolicySource & Intake & {title:string;checked:string;priority:string;trace?:LookupTrace};
+type Detail=Intake & {checked:string;target:string;criteria:string;benefit?:string;method?:string;agency?:string;gov24?:GovernmentNotice;facts:{scope:string;quote:string;effect:string}[];screening?:Screen|null};
 type Place={label?:string;city?:string;province?:string;choices?:string[];unresolved?:string};
 type Search={keywords?:string[];answerMode?:'source'|'model';context?:string;followUp?:string;items:Policy[];location?:Place|null;intent?:string;childAge?:number|null;reply?:{lead:string;evidenceId:string}|null};
-type Result={p:Policy;check?:Check;guidance:BenefitGuidance;periods:string[];youthHousing:boolean};
-type Line={who:'user'|'bot';text:string}|{who:'results';rows:Result[];excluded:{p:Policy;check?:Check}[]};
+type Result={p:Policy;check?:Check;guidance:BenefitGuidance;youthHousing:boolean};
+type Line={who:'user'|'bot';text:string;policy?:Policy}|{who:'results';rows:Result[];excluded:{p:Policy;check?:Check}[]};
 useHead({title:'베니픽 | 우리 집 복지 찾기',htmlAttrs:{lang:'ko'}});
 const draft=ref(''), messages=ref<Line[]>([]), loading=ref(false), items=ref<Policy[]>([]), location=ref<Place|null>(null);
 const profile=ref<Profile>({}), topic=ref(''), asked=ref<Prompt>(), choices=ref<string[]>([]);
@@ -41,8 +42,46 @@ onMounted(() => {
     viewport.removeEventListener('scroll', fitViewport);
   });
 });
-const key=(p:Policy)=>[p.source,p.id,p.checked,p.gov24?.id,p.gov24?.checked].join('/');
-const examples=['용인에서 중학생 손녀를 키워요','천안에서 손자를 키우고 있어요','청년 주거 지원이 궁금해요'];
+const key=(p:Policy)=>[p.source,p.id,p.checked,p.validUntil,p.gov24?.id,p.gov24?.checked,p.gov24?.validUntil].join('/');
+let expiryTimer:number|undefined;
+
+// Retire cards already on screen, including answers bound to those cards.
+// An earlier deadline for just one linked notice does not invalidate the other.
+function refreshIntake(rejected?:string){
+  window.clearTimeout(expiryTimer);
+  const now=Date.now()/1000;
+  let next=Infinity;
+  function keep(p:Policy){
+    const id=key(p);
+    if(rejected===id || !currentIntake(p,now)) return false;
+    if(p.gov24 && !currentIntake(p.gov24,now)){
+      if(p.source==='gov24') return false;
+      delete p.gov24;
+    }
+    next=Math.min(next,p.validUntil,p.gov24?.validUntil??Infinity);
+    return true;
+  }
+  items.value=items.value.filter(keep);
+  messages.value=messages.value.filter(line=>{
+    if(line.who!=='results') return !line.policy || keep(line.policy);
+    line.rows=line.rows.filter(row=>keep(row.p));
+    line.excluded=line.excluded.filter(row=>keep(row.p));
+    return true;
+  });
+  if(Number.isFinite(next))
+    expiryTimer=window.setTimeout(()=>refreshIntake(),Math.min(2147483647,Math.ceil((next-now)*1000)));
+}
+function resume(){refreshIntake();}
+onMounted(()=>{
+  window.addEventListener('pageshow',resume);
+  document.addEventListener('visibilitychange',resume);
+});
+onBeforeUnmount(()=>{
+  window.clearTimeout(expiryTimer);
+  window.removeEventListener('pageshow',resume);
+  document.removeEventListener('visibilitychange',resume);
+});
+const examples=['하남시 출산장려금 지원','청년주택드림 청약통장','노인 무릎인공관절 수술 지원'];
 const rank=computed(()=>items.value.map(p=>{
   const s=details[key(p)]?.screening;
   const check=profile.value.grandparent&&s?assess(s,profile.value):undefined;
@@ -51,29 +90,41 @@ const rank=computed(()=>items.value.map(p=>{
 const recommended=computed(()=>rank.value.filter(({check})=>
   check?.rank!==4));
 const excluded=computed(()=>rank.value.filter(x=>x.check?.rank===4));
-const bot=(text:string)=>messages.value.push({who:'bot',text});
+const bot=(text:string,policy?:Policy)=>messages.value.push({who:'bot',text,policy});
 function failure(e:unknown){
   return (e as {statusCode?:number})?.statusCode===429?'잠시 요청이 몰렸어요. 잠시 후 다시 시도해 주세요.':'지금 사업 정보를 가져올 수 없어요. 잠시 후 다시 시도해 주세요.';
 }
 function detail(p:Policy){
-  const id=key(p); if(details[id]) return;
+  const id=key(p);
+  if(!currentIntake(p)){refreshIntake();return;}
+  if(details[id]) return;
   if(pending.has(id)) return pending.get(id);
   delete errors[id];
   const current=conversationId;
   const request=$fetch<Detail>('/api/beta/detail',{method:'POST',body:{source:p.source,id:p.id},retry:0})
-    .then(data=>{if(current===conversationId) details[id]=data;})
-    .catch(e=>{if(current===conversationId) errors[id]=failure(e);})
+    .then(data=>{
+      if(current!==conversationId) return;
+      if(!currentIntake(data) || data.checked!==p.checked || data.period!==p.period ||
+         data.intakeBasis!==p.intakeBasis || data.validUntil!==p.validUntil){
+        refreshIntake(id);
+        return;
+      }
+      details[id]=data;
+    })
+    .catch(e=>{
+      if(current!==conversationId) return;
+      if(e?.statusCode===404 || e?.response?.status===404) refreshIntake(id);
+      else errors[id]=failure(e);
+    })
     .finally(()=>{if(current===conversationId) pending.delete(id);});
   pending.set(id,request);
   return request;
 }
 function showResults(){
   if (!items.value.length) return;
-  const rows = recommended.value.map(({p,check})=>{
-    const d=details[key(p)];
-    return {p,check,youthHousing:youthHousing.value,guidance:benefitGuidance(p),
-      periods:[...new Set(d?.facts.filter(f=>f.effect==='period').map(f=>f.quote))]};
-  });
+  const rows = recommended.value.map(({p,check})=>({
+    p,check,youthHousing:youthHousing.value,guidance:benefitGuidance(p)
+  }));
   messages.value.push({who:'results',rows,excluded:[...excluded.value]});
 }
 function follow(){
@@ -101,19 +152,23 @@ async function search(question:string,area='',previous=''){
   profile.value=result.intent==='grandparent'
     ? {...(result.context?profile.value:{}), ...interpret(question,asked.value?.field,true),grandparent:true}
     : {};
-  location.value=result.location??(area?location.value:null);items.value=result.items;
+  location.value=result.location??(area?location.value:null);
+  items.value=result.items;
+  refreshIntake();
   // Earlier cards stay expanded. The two source IDs and timestamps are part of the cache key.
-  const reported=result.items.filter(p=>profile.value.grandparent&&(p.id==='WLF00001068'&&p.source==='central'||p.id==='WLF00002009'&&p.source==='regional'));
-  const firstHousing=youthHousing.value?result.items.slice(0,2):[];
+  const reported=items.value.filter(p=>profile.value.grandparent&&(p.id==='WLF00001068'&&p.source==='central'||p.id==='WLF00002009'&&p.source==='regional'));
+  const firstHousing=youthHousing.value?items.value.slice(0,2):[];
   await Promise.all([...new Set([...reported,...firstHousing])].map(detail));
-  if(result.reply && recommended.value.some(({p})=>p.id===result.reply?.evidenceId))bot(result.reply.lead);
-  if(result.answerMode==='source')bot(result.items.length?'AI 설명을 불러오지 못해 사업 안내 원문을 보여드려요.':'AI 답변을 만들지 못했어요. 잠시 후 다시 시도해 주세요.');
-  else if(!result.items.length && !result.followUp && !location.value?.unresolved && !location.value?.choices?.length)
-    bot('이번 검색에서 질문에 맞는 사업을 확인하지 못했어요.');
+  const evidence=recommended.value.find(({p})=>p.id===result.reply?.evidenceId);
+  if(result.reply && evidence)bot(result.reply.lead,evidence.p);
+  if(result.answerMode==='source' && items.value.length)bot('사업 안내 원문을 보여드려요.');
+  if(!items.value.length && !result.followUp && !location.value?.unresolved && !location.value?.choices?.length)
+    bot('현재 신청할 수 있는 것으로 확인된 사업을 찾지 못했어요. 지역이나 사업명을 좀 더 구체적으로 알려주세요.');
   return result.followUp;
 }
 function reset(){
   conversationId++;
+  window.clearTimeout(expiryTimer);
   pending.clear();
   profile.value={};messages.value=[];items.value=[];topic.value='';asked.value=undefined;choices.value=[];location.value=null;draft.value='';
   lookupIntent.value='';previousKeywords.value=[];
@@ -159,15 +214,20 @@ async function send(input=draft.value){
       <section ref="conversation" aria-label="대화" class="conversation">
         <template v-for="(line,i) in messages" :key="i">
           <div v-if="line.who==='results'" class="results" :data-line="i">
+            <p v-if="!line.rows.length && !line.excluded.length" class="withdrawn" role="status">신청 정보가 바뀌었거나 확인 기한이 지났어요. 다시 검색해 주세요.</p>
             <ChatBenefitCarousel v-if="line.rows.length" :count="line.rows.length">
-              <article v-for="{p,check,guidance,periods,youthHousing} in line.rows" :key="key(p)" class="policy">
-                <div class="meta"><span>{{ areaName(p) }}{{ p.regionalExample?' · 지역 사례':'' }}</span><span>{{ p.status==='open'?'접수 중':'현재 접수 여부 확인 필요' }}</span></div>
+              <article v-for="{p,check,guidance,youthHousing} in line.rows" :key="key(p)" class="policy">
+                <div class="meta"><span>{{ areaName(p) }}{{ p.regionalExample?' · 지역 사례':'' }}</span><span class="intake-label" :class="p.intakeBasis">{{ intakeLabel[p.intakeBasis] }}</span></div>
                 <h2>{{ p.title }}</h2>
                 <div class="provider">
                   <span>{{ p.source==='gov24' ? '정부24' : p.gov24 ? '복지로 · 정부24' : '복지로' }}</span>
                   <small v-if="agencyName(p)">{{ agencyName(p) }}</small>
                 </div>
                 <p v-if="p.gov24 && p.source!=='gov24' && p.gov24.title!==p.title" class="alias">정부24 사업명 · {{ p.gov24.title }}</p>
+                <section v-if="p.intakeBasis!=='standing'" class="intake-period">
+                  <h3>{{ p.intakeBasis==='event'?'신청 기한을 확인하세요':'신청 기간' }}</h3>
+                  <p>{{ intakeText(p) }}</p>
+                </section>
                 <div v-if="guidance.length" class="guidance">
                   <section v-for="part in guidance" :key="part.title">
                     <h3>{{ part.title }}</h3>
@@ -178,7 +238,6 @@ async function send(input=draft.value){
                     </details>
                   </section>
                 </div>
-                <p v-for="period in periods" :key="period" class="intake-period">{{ period }}</p>
                 <div v-if="bokjiroUrl(p) || governmentUrl(p)" class="sources">
                   <a v-if="bokjiroUrl(p)" :href="bokjiroUrl(p)" target="_blank" rel="noopener noreferrer">복지로에서 사업 확인 ↗</a>
                   <a v-if="governmentUrl(p)" :href="governmentUrl(p)" target="_blank" rel="noopener noreferrer">정부24에서 사업 확인 ↗</a>
@@ -194,17 +253,15 @@ async function send(input=draft.value){
                   <ul v-if="check?.reasons.length"><li v-for="reason in check.reasons" :key="reason">{{ reason }}</li></ul>
                   <p v-if="errors[key(p)]">{{ errors[key(p)] }} <button @click="detail(p)">다시 조회</button></p>
                   <div v-else-if="details[key(p)]" class="policy-detail">
-                    <template v-if="p.source==='gov24'">
-                      <section v-if="details[key(p)]!.benefit">
-                        <h3>지원 내용 원문</h3><p>{{ details[key(p)]!.benefit }}</p>
-                      </section>
-                      <section v-if="details[key(p)]!.period">
-                        <h3>신청기한</h3><p>{{ details[key(p)]!.period }}</p>
-                      </section>
-                      <section v-if="details[key(p)]!.method && details[key(p)]!.method!=='직접입력'">
-                        <h3>신청 방법</h3><p>{{ details[key(p)]!.method }}</p>
-                      </section>
-                    </template>
+                    <section v-if="p.source==='gov24' && details[key(p)]!.benefit">
+                      <h3>지원 내용 원문</h3><p>{{ details[key(p)]!.benefit }}</p>
+                    </section>
+                    <section v-if="details[key(p)]!.period">
+                      <h3>신청 기한 원문</h3><p>{{ details[key(p)]!.period }}</p>
+                    </section>
+                    <section v-if="details[key(p)]!.method && details[key(p)]!.method!=='직접입력'">
+                      <h3>신청 방법</h3><p>{{ details[key(p)]!.method }}</p>
+                    </section>
                     <template v-if="youthHousing && youthGuides[key(p)]">
                       <dl v-if="youthGuides[key(p)]!.priorities.length" class="priorities">
                         <div v-for="(row,n) in youthGuides[key(p)]!.priorities" :key="n">
@@ -287,7 +344,11 @@ input{flex:1;min-width:0;font-size:16px;border:0;border-radius:8px}form button{b
 .priorities dt{color:#195784;font-weight:750;font-size:.86rem;line-height:1.6}
 .priorities dd{font-size:.94rem;line-height:1.55}
 .policy ul,.more ul{list-style:disc;padding-left:1.15em}.policy li+li,.more li+li{margin-top:5px}
-.intake-period,.policy details,.more ul{margin-top:10px}
+.intake-label{font-weight:700;color:#11654e}
+.intake-label.event{color:#86531a}
+.intake-period{margin:0 0 14px;background:#f0f6fa;border-radius:9px;padding:10px 12px;color:#194563}
+.withdrawn{font-size:.93rem;line-height:1.5;color:#415865}
+.policy details,.more ul{margin-top:10px}
 .policy details{border-top:1px solid #e5edf2;padding-top:10px}
 .policy details p{white-space:pre-line}
 summary,a{color:#155fa9;font-weight:650;cursor:pointer}

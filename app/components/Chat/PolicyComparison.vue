@@ -2,7 +2,7 @@
 import type { GovernmentNotice } from '~/utils/policySources';
 
 const props = defineProps<{
-  detail: { agency?: string; benefit?: string; gov24?: GovernmentNotice };
+  detail: { agency?: string; benefit?: string; period?: string; gov24?: GovernmentNotice };
   governmentId: string;
 }>();
 // A link can disappear or change between a search and opening the card.
@@ -16,6 +16,7 @@ const welfareText = computed(() => props.detail.benefit
     <section>
       <h3>복지로</h3>
       <p v-if="detail.agency" class="agency">{{ detail.agency }}</p>
+      <dl v-if="detail.period"><dt>신청기한</dt><dd>{{ detail.period }}</dd></dl>
       <p>{{ welfareText || '지원 내용이 별도로 적혀 있지 않아요.' }}</p>
     </section>
     <section>

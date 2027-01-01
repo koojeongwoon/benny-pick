@@ -2,6 +2,9 @@
 import { describe, expect, test } from "vitest";
 import { createPage, setup, url } from "@nuxt/test-utils/e2e";
 
+const live = {intakeBasis:"standing", status:"open", period:"연중",
+  checked:new Date().toISOString(), validUntil:Math.floor(Date.now()/1000)+86400};
+
 describe("베니픽 공개 홈", async () => {
   await setup({
     rootDir: ".",
@@ -58,15 +61,15 @@ describe("베니픽 공개 홈", async () => {
   ])("출처별 링크와 상세를 구분한다 (통합 $joined, 연결 $linked, 너비 $width)", async ({joined,linked,width}) => {
     const page = await createPage(undefined, { viewport: { width, height: 812 } });
     const serviceUrl = "https://plus.gov.kr/portal/benefitV2/benefitTotalSrvcList/benefitSrvcDtl?svcSeq=23&bnefType=all&svcId=G1";
-    const gov24 = { id:"G1", title:"난방비 지원", agency:"서울특별시 송파구", department:"복지과", scope:"regional", url:serviceUrl };
-    const item = { id:joined?"WLF00000001":"G1", source:joined?"regional":"gov24",
+    const gov24 = { ...live, id:"G1", title:"난방비 지원", agency:"서울특별시 송파구", department:"복지과", scope:"regional", url:serviceUrl };
+    const item = { ...live, id:joined?"WLF00000001":"G1", source:joined?"regional":"gov24",
       title:joined?"송파구 난방비 지원사업":"난방비 지원", province:"서울특별시", area:"송파구", gov24,
       evidence:{benefit:"겨울 난방비 지급"}, priority:"12", trace:{source:"gov24", evidence:[], points:[], matches:[]} };
     const requests: unknown[] = [];
     await page.route("**/api/beta/**", route => {
       if (route.request().url().endsWith("/search")) return route.fulfill({ json:{items:[item]} });
       requests.push(route.request().postDataJSON());
-      return route.fulfill({ json:{target:"송파구 거주 가구",criteria:"",period:"연중",benefit:"난방비 일부 지급",facts:[],
+      return route.fulfill({ json:{...live,target:"송파구 거주 가구",criteria:"",period:"연중",benefit:"난방비 일부 지급",facts:[],
         agency:"송파구청 복지과",
         gov24:joined ? {...gov24, id:linked?"G1":"G2", benefit:"동절기 난방비 보조", period:"매년 11월", method:"주민센터 방문", target:"관내 저소득 가구", criteria:""} : undefined} });
     });
@@ -116,6 +119,44 @@ describe("베니픽 공개 홈", async () => {
     }
   }, 30000);
 
+  test.each([375, 1280])("기한이 지나면 화면에서 해당 안내만 제외한다 (%i)", async width => {
+    const page = await createPage(undefined, { viewport:{width,height:812} });
+    const instant = Date.now();
+    const soon = Math.floor(instant/1000) + 75;
+    const deadline = "신청장소: 행정복지센터 신청기간: 출생일로부터 1년 이내 신청구비서류: 통장사본";
+    const base = {...live, source:"regional", province:"경기도", area:"하남시"};
+    const items = [
+      {...base, id:"WLF00000001", title:"출산장려금", status:"conditional", intakeBasis:"event", period:deadline, validUntil:soon},
+      {...base, id:"WLF00000002", title:"이사비", intakeBasis:"dated", period:"2027.1.1 ~ 2027.1.31"},
+      {...base, id:"WLF00000003", title:"종료된 정책", validUntil:1},
+      {...base, id:"WLF00000004", title:"미확인 정책", status:"unknown"},
+    ];
+    await page.route("**/api/beta/**", route=>route.request().url().endsWith("/search")
+      ? route.fulfill({json:{items,reply:{lead:"아이를 위한 사업을 찾았어요.",evidenceId:items[0]!.id}}})
+      : route.fulfill({status:404,json:{}}));
+    try {
+      await page.clock.install({time:new Date(instant)});
+      await page.goto(url("/"),{waitUntil:"hydration"});
+      await page.getByLabel("메시지").fill("하남시 지원");
+      await page.getByRole("button",{name:"보내기"}).click();
+      await page.getByText("개인별 신청 기한",{exact:true}).waitFor();
+      expect(await page.getByText("출생일로부터 1년 이내 신청",{exact:true}).count()).toBe(1);
+      expect(await page.getByText("접수 기간 내",{exact:true}).count()).toBe(1);
+      expect(await page.locator("article").count()).toBe(2);
+      expect(await page.getByText("아이를 위한 사업을 찾았어요.").count()).toBe(1);
+      await page.clock.fastForward(76000);
+      await page.getByText("개인별 신청 기한",{exact:true}).waitFor({state:"detached"});
+      expect(await page.locator("article").count()).toBe(1);
+      expect(await page.getByText("아이를 위한 사업을 찾았어요.").count()).toBe(0);
+      expect(await page.getByText("2027.1.1 ~ 2027.1.31").isVisible()).toBe(true);
+      await page.getByText("지원 조건 자세히 보기").click();
+      await page.getByText(/신청 정보가 바뀌었거나/).waitFor();
+      expect(await page.locator("article").count()).toBe(0);
+    } finally {
+      await page.close();
+    }
+  }, 30000);
+
   test.each([375, 1280])("너비 %i에서 계정 없이 조회하고 새 대화를 연다", async (width) => {
     const page = await createPage(undefined, { viewport: { width, height: 812 } });
     const requests: string[] = [];
@@ -124,12 +165,12 @@ describe("베니픽 공개 홈", async () => {
       requests.push(path);
       if (path === "/api/beta/search") {
         return route.fulfill({ json: { items: [{
-          id: "WLF00000001", source: "central", title: "테스트 주거 지원",
+          ...live, id: "WLF00000001", source: "central", title: "테스트 주거 지원",
           evidence: { benefit: "월세 일부를 지원합니다." },
         }] } });
       }
       if (path === "/api/beta/detail") {
-        return route.fulfill({ json: { target: "테스트 대상", criteria: "상세 조건\n".repeat(60), facts: [] } });
+        return route.fulfill({ json: { ...live, target: "테스트 대상", criteria: "상세 조건\n".repeat(60), facts: [] } });
       }
       await route.abort();
     });
