@@ -566,3 +566,20 @@ test("distinct mandatory phrases can share one taxonomy concept without weakenin
   const repeated=routedEnv({combined:[combined[0],combined[1],{must:"이자",concepts:["purpose/finance","purpose/finance"]}],intent:"general"});
   assert.deepEqual(await lookupPlan(repeated.env,"청주 학자금대출 이자","",""),{invalidPlan:true});
 });
+
+test("a conversational request preserves the literal quote, particles, punctuation and all mandatory terms",async()=>{
+  const question="청주시에서 전세자금 대출 이자 지원 받을 수 있을까?";
+  const combined=[{area:"청주시"},{request:"에서"},{must:"전세자금 대출",concepts:["purpose/finance"]},
+    {must:"이자",concepts:[]},{request:"지원 받을 수 있을까?"}];
+  const {env,seen}=routedEnv({combined,intent:"general"});
+  const out=await (await worker.fetch(searchRequest({question}),env)).json();
+  assert.equal(out.retrieval.by,"model");
+  assert.equal(seen.search.length,1);
+  assert.equal(seen.llm.length,1);
+  assert.equal(seen.search[0].area,"청주시");
+  assert.deepEqual(out.keywords,["전세자금대출","이자"]);
+  for (const dropped of [1,2,3,4]) {
+    const bad=routedEnv({combined:combined.filter((_,i)=>i!==dropped),intent:"general"});
+    assert.deepEqual(await lookupPlan(bad.env,question,"",""),{invalidPlan:true});
+  }
+});
